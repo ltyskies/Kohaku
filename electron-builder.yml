@@ -1,0 +1,44 @@
+appId: com.kohaku.desktop
+productName: Kohaku
+copyright: Copyright © 2026 Kohaku
+
+directories:
+  buildResources: build
+  output: release/${version}
+
+files:
+  - out/**/*
+  - package.json
+  - '!**/.vscode/*'
+  - '!src/*'
+  - '!electron.vite.config.*'
+  - '!tsconfig*.json'
+  - '!drizzle.config.*'
+
+asarUnpack:
+  - '**/*.node'
+  - '**/better-sqlite3/**'
+
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+  executableName: Kohaku
+
+nsis:
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  # 关闭一键安装，允许用户在安装向导中自定义安装路径
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Kohaku
+  uninstallDisplayName: Kohaku
+  deleteAppDataOnUninstall: false
+  artifactName: ${productName}-Setup-${version}-${arch}.${ext}

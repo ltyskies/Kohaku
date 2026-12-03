@@ -1,0 +1,179 @@
+@import "tailwindcss";
+
+:root {
+  --bg-image: none;
+  --bg-blur: 12px;
+  --bg-overlay-alpha: 0.72;
+  --glass-blur: 16px;
+  --glass-alpha: 0.62;
+  --radius-card: 16px;
+  --accent-color: #f59e0b;
+  --accent-rgb: 245, 158, 11;
+  --accent-soft: rgba(245, 158, 11, 0.18);
+  --accent-border: rgba(245, 158, 11, 0.42);
+  --font-sans: "Segoe UI Variable Text", "Microsoft YaHei UI", system-ui, sans-serif;
+
+  /* 暗色默认语义色 */
+  --surface-base: #0b0d14;
+  --surface-overlay-rgb: 11, 13, 20;
+  --glass-surface-rgb: 22, 25, 36;
+  --glass-elevated-rgb: 31, 35, 50;
+  --glass-border: rgba(255, 255, 255, 0.09);
+  --glass-border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #f5f7fb;
+  --text-secondary: rgba(226, 232, 240, 0.72);
+  --text-muted: rgba(148, 163, 184, 0.68);
+  --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.32);
+}
+
+:root[data-theme="light"] {
+  --surface-base: #f5f3ef;
+  --surface-overlay-rgb: 245, 243, 239;
+  --glass-surface-rgb: 255, 255, 255;
+  --glass-elevated-rgb: 255, 255, 255;
+  --glass-border: rgba(15, 23, 42, 0.09);
+  --glass-border-strong: rgba(15, 23, 42, 0.16);
+  --text-primary: #18181b;
+  --text-secondary: rgba(39, 39, 42, 0.74);
+  --text-muted: rgba(113, 113, 122, 0.8);
+  --shadow-card: 0 10px 28px rgba(15, 23, 42, 0.08);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  color: var(--text-primary);
+  background-color: var(--surface-base);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+input,
+textarea,
+[contenteditable="true"] {
+  user-select: text;
+}
+
+/* Electron 自定义无边框窗口拖拽区 */
+.app-drag {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* 全局动态壁纸层 */
+.kohaku-wallpaper-layer {
+  position: fixed;
+  inset: calc(var(--bg-blur) * -1.5);
+  background-image: var(--bg-image);
+  background-size: cover;
+  background-position: center;
+  filter: blur(var(--bg-blur));
+  z-index: 0;
+  pointer-events: none;
+  transition: filter 200ms ease, background-image 300ms ease, inset 200ms ease;
+}
+
+.kohaku-ambient-gradient {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      60% 55% at 12% 10%,
+      rgba(var(--accent-rgb), 0.18) 0%,
+      transparent 65%
+    ),
+    radial-gradient(
+      50% 50% at 88% 85%,
+      rgba(var(--accent-rgb), 0.1) 0%,
+      transparent 70%
+    );
+}
+
+.kohaku-wallpaper-overlay {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(var(--surface-overlay-rgb), var(--bg-overlay-alpha));
+  z-index: 1;
+  pointer-events: none;
+  transition: background-color 200ms ease;
+}
+
+.kohaku-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 52%,
+    rgba(0, 0, 0, 0.3) 100%
+  );
+}
+
+/* 毛玻璃表面系统 */
+.glass-panel {
+  background-color: rgba(var(--glass-surface-rgb), var(--glass-alpha));
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.25);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.25);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+
+.glass-subtle {
+  background-color: rgba(var(--glass-elevated-rgb), calc(var(--glass-alpha) * 0.72));
+  backdrop-filter: blur(calc(var(--glass-blur) * 0.75));
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 0.75));
+  border: 1px solid var(--glass-border);
+  border-radius: calc(var(--radius-card) * 0.75);
+}
+
+.accent-pill {
+  background-color: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-color);
+}
+
+.accent-btn {
+  background-color: var(--accent-color);
+  color: #0b0d14;
+  font-weight: 600;
+}
+
+.accent-btn:hover {
+  filter: brightness(1.08);
+}
+
+/* 自定义细滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(var(--accent-rgb), 0.24);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(var(--accent-rgb), 0.45);
+}

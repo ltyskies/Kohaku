@@ -1,0 +1,78 @@
+{
+  "name": "kohaku",
+  "version": "0.1.0",
+  "description": "Windows PC 一站式二次元内容管理与消费客户端（Galgame 管理 + PC 追番与弹幕）",
+  "license": "MIT",
+  "author": "Kohaku Contributors",
+  "homepage": "https://github.com/your-username/kohaku",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/your-username/kohaku.git"
+  },
+  "keywords": [
+    "electron",
+    "galgame",
+    "anime",
+    "bangumi",
+    "vndb",
+    "danmaku",
+    "mpv",
+    "windows"
+  ],
+  "private": true,
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev --watch",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck": "pnpm run typecheck:node && pnpm run typecheck:web",
+    "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
+    "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
+    "db:generate": "drizzle-kit generate",
+    "rebuild:native": "electron-rebuild -f -w better-sqlite3",
+    "dist:dir": "pnpm run build && electron-builder --win --dir",
+    "dist:win": "pnpm run build && electron-builder --win"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.66.0",
+    "adm-zip": "^0.6.1",
+    "better-sqlite3": "^11.8.1",
+    "cheerio": "^1.2.0",
+    "clsx": "^2.1.1",
+    "drizzle-orm": "^0.39.3",
+    "framer-motion": "^12.4.7",
+    "hls.js": "^1.7.4",
+    "lucide-react": "^0.475.0",
+    "tailwind-merge": "^3.0.2",
+    "torrent-stream": "^1.2.1",
+    "zustand": "^5.0.3"
+  },
+  "devDependencies": {
+    "@electron-toolkit/preload": "^3.0.1",
+    "@electron-toolkit/utils": "^4.0.0",
+    "@electron/rebuild": "^3.7.2",
+    "@tailwindcss/vite": "^4.0.9",
+    "@types/adm-zip": "^0.6.0",
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^22.13.5",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "drizzle-kit": "^0.30.4",
+    "electron": "^34.2.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^3.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tailwindcss": "^4.0.9",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "better-sqlite3",
+      "electron",
+      "esbuild"
+    ]
+  }
+}

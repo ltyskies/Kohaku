@@ -89,20 +89,6 @@ export function DanmakuCanvas({ videoRef, items, settings }: DanmakuCanvasProps)
     let lastVideoTime = video.currentTime || 0
     const active: ActiveDanmaku[] = []
 
-    const resize = () => {
-      const rect = canvas.getBoundingClientRect()
-      const dpr = Math.min(window.devicePixelRatio || 1, 2)
-      width = Math.max(1, Math.floor(rect.width))
-      height = Math.max(1, Math.floor(rect.height))
-      canvas.width = Math.floor(width * dpr)
-      canvas.height = Math.floor(height * dpr)
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    }
-
-    resize()
-    const resizeObserver = new ResizeObserver(resize)
-    resizeObserver.observe(canvas)
-
     const findStartIndex = (time: number): number => {
       let lo = 0
       let hi = filteredItems.length
@@ -122,6 +108,29 @@ export function DanmakuCanvas({ videoRef, items, settings }: DanmakuCanvasProps)
       lastVideoTime = video.currentTime || 0
       nextIndex = findStartIndex(Math.max(0, lastVideoTime - 0.1))
     }
+
+    const resize = () => {
+      const prevWidth = width
+      const rect = canvas.getBoundingClientRect()
+      if (rect.width <= 1 || rect.height <= 1) {
+        width = 0
+        height = 0
+        return
+      }
+      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      width = Math.max(1, Math.floor(rect.width))
+      height = Math.max(1, Math.floor(rect.height))
+      canvas.width = Math.floor(width * dpr)
+      canvas.height = Math.floor(height * dpr)
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      if (prevWidth <= 1 && width > 1) {
+        resetAtCurrentTime()
+      }
+    }
+
+    resize()
+    const resizeObserver = new ResizeObserver(resize)
+    resizeObserver.observe(canvas)
 
     resetAtCurrentTime()
 
@@ -213,6 +222,7 @@ export function DanmakuCanvas({ videoRef, items, settings }: DanmakuCanvasProps)
 
     const renderFrame = () => {
       rafId = requestAnimationFrame(renderFrame)
+      if (width <= 1 || height <= 1) return
       ctx.clearRect(0, 0, width, height)
 
       const cfg = settingsRef.current

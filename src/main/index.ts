@@ -10,7 +10,7 @@ import {
   registerLocalMediaProtocol
 } from '@main/services/anime/media-sources'
 import { initStreamHeaderProxy } from '@main/services/anime/header-proxy'
-import { shutdownBtStreamer } from '@main/services/anime/bt-streamer'
+import { pruneBtCache, shutdownBtStreamer } from '@main/services/anime/bt-streamer'
 import { cancelActiveSniff } from '@main/services/anime/sniffer'
 import { closeBangumiAuthWindow } from '@main/services/api/bangumi-auth'
 import { stopAllTrackers } from '@main/services/galgame/process-tracker'
@@ -113,6 +113,7 @@ if (!gotSingleInstanceLock) {
     app.setAppUserModelId('com.kohaku.desktop')
 
     initDatabase()
+    pruneBtCache()
     registerLocalAssetProtocol()
     registerLocalMediaProtocol()
     initStreamHeaderProxy()

@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto'
-import { app, type BrowserWindow } from 'electron'
-import { existsSync, mkdirSync, rmSync } from 'fs'
+import type { BrowserWindow } from 'electron'
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'fs'
 import http, { type IncomingMessage, type ServerResponse } from 'http'
 import path from 'path'
 import torrentStream, {
@@ -8,8 +8,11 @@ import torrentStream, {
   type TorrentStreamFile
 } from 'torrent-stream'
 import { fetchBuffer } from '@main/services/api/http'
+import { resolveInstallSubdir } from '@main/services/paths'
+import { getSettingsBundle } from '@main/services/settings'
 import { IPC_CHANNELS } from '@shared/ipc-channels'
 import type {
+  BtCacheStats,
   BtStreamFileInfo,
   BtStreamStartInput,
   BtStreamStartResult,
@@ -53,12 +56,154 @@ export function setBtStatusWindowGetter(getter: () => BrowserWindow | null): voi
   mainWindowGetter = getter
 }
 
-function getBtCacheRoot(): string {
-  const dir = path.join(app.getPath('userData'), 'bt-cache')
-  if (!existsSync(dir)) {
-    mkdirSync(dir, { recursive: true })
+export function getBtCacheRoot(): string {
+  let customDir = ''
+  try {
+    customDir = getSettingsBundle().tools.btCacheDir.trim()
+  } catch {
+    // 数据库尚未初始化时回退默认目录
   }
-  return dir
+
+  if (customDir) {
+    try {
+      const resolved = path.resolve(customDir)
+      if (!existsSync(resolved)) {
+        mkdirSync(resolved, { recursive: true })
+      }
+      return resolved
+    } catch {
+      // 自定义目录不可写时回退默认目录
+    }
+  }
+
+  return resolveInstallSubdir('bt-cache')
+}
+
+function measureEntry(targetPath: string): { bytes: number; latestMtimeMs: number } {
+  try {
+    const st = statSync(targetPath)
+    if (!st.isDirectory()) {
+      return { bytes: st.size, latestMtimeMs: st.mtimeMs }
+    }
+    let bytes = 0
+    let latestMtimeMs = st.mtimeMs
+    const children = readdirSync(targetPath)
+    for (const child of children) {
+      const sub = measureEntry(path.join(targetPath, child))
+      bytes += sub.bytes
+      if (sub.latestMtimeMs > latestMtimeMs) {
+        latestMtimeMs = sub.latestMtimeMs
+      }
+    }
+    return { bytes, latestMtimeMs }
+  } catch {
+    return { bytes: 0, latestMtimeMs: 0 }
+  }
+}
+
+export function getBtCacheStats(): BtCacheStats {
+  const cacheRoot = getBtCacheRoot()
+  if (!existsSync(cacheRoot)) {
+    return { cacheRoot, totalBytes: 0, entryCount: 0 }
+  }
+
+  let totalBytes = 0
+  let entryCount = 0
+  try {
+    const names = readdirSync(cacheRoot)
+    for (const name of names) {
+      const fullPath = path.join(cacheRoot, name)
+      const metrics = measureEntry(fullPath)
+      totalBytes += metrics.bytes
+      entryCount += 1
+    }
+  } catch {
+    // ignore read error
+  }
+
+  return { cacheRoot, totalBytes, entryCount }
+}
+
+/**
+ * 按设置中的过期天数（TTL）与容量上限（LRU）自动清理过期 BT 缓存。
+ * 正在活跃播放的会话目录始终跳过。
+ */
+export function pruneBtCache(): { removedCount: number; freedBytes: number } {
+  let retentionDays = 7
+  let maxSizeGb = 10
+  try {
+    const { tools } = getSettingsBundle()
+    retentionDays = tools.btCacheRetentionDays
+    maxSizeGb = tools.btCacheMaxSizeGb
+  } catch {
+    return { removedCount: 0, freedBytes: 0 }
+  }
+
+  const cacheRoot = getBtCacheRoot()
+  if (!existsSync(cacheRoot)) {
+    return { removedCount: 0, freedBytes: 0 }
+  }
+
+  const activeName = activeSession?.sessionId ?? null
+  const entries: Array<{ name: string; fullPath: string; bytes: number; latestMtimeMs: number }> =
+    []
+
+  try {
+    for (const name of readdirSync(cacheRoot)) {
+      if (activeName && name === activeName) continue
+      const fullPath = path.join(cacheRoot, name)
+      const metrics = measureEntry(fullPath)
+      entries.push({ name, fullPath, ...metrics })
+    }
+  } catch {
+    return { removedCount: 0, freedBytes: 0 }
+  }
+
+  let removedCount = 0
+  let freedBytes = 0
+  const now = Date.now()
+  const remaining: typeof entries = []
+
+  // 1. 按时间过期策略清理（0 = 切集/退出即清；>0 = 超过 N 天清理；-1 = 永不按时间清理）
+  for (const item of entries) {
+    const shouldExpire =
+      retentionDays === 0 ||
+      (retentionDays > 0 && now - item.latestMtimeMs > retentionDays * 24 * 3600 * 1000)
+
+    if (shouldExpire) {
+      try {
+        rmSync(item.fullPath, { recursive: true, force: true })
+        removedCount += 1
+        freedBytes += item.bytes
+      } catch {
+        remaining.push(item)
+      }
+    } else {
+      remaining.push(item)
+    }
+  }
+
+  // 2. 按容量上限清理（超出上限时优先淘汰最旧的缓存目录）
+  if (maxSizeGb > 0) {
+    const limitBytes = maxSizeGb * 1024 * 1024 * 1024
+    let totalBytes = remaining.reduce((sum, e) => sum + e.bytes, 0)
+    if (totalBytes > limitBytes) {
+      remaining.sort((a, b) => a.latestMtimeMs - b.latestMtimeMs)
+      for (const item of remaining) {
+        if (totalBytes <= limitBytes) break
+        try {
+          rmSync(item.fullPath, { recursive: true, force: true })
+          totalBytes -= item.bytes
+          removedCount += 1
+          freedBytes += item.bytes
+        } catch {
+          // 忽略被占用的文件
+        }
+      }
+    }
+  }
+
+  return { removedCount, freedBytes }
 }
 
 function getVideoMimeType(fileName: string): string {
@@ -376,8 +521,10 @@ export async function startBtStream(
     throw new Error('缺少磁力链接或种子地址')
   }
 
-  // 先停止已有会话（默认清理上一次临时缓存以控制磁盘占用）
-  await destroyActiveEngine(true)
+  // 先停止已有会话：若策略为「切集/退出时立即清理」(0) 则立即删除上次缓存，否则保留并交由过期/容量策略管理
+  const retentionDays = getSettingsBundle().tools.btCacheRetentionDays
+  await destroyActiveEngine(retentionDays === 0)
+  pruneBtCache()
   const port = await ensureHttpServer()
 
   let sourcePayload: string | Buffer = raw
@@ -496,7 +643,7 @@ export async function startBtStream(
 
 export async function selectBtStreamFile(fileIndex: number): Promise<BtStreamStartResult> {
   if (!activeSession || httpPort <= 0) {
-    throw new Error('当前没有正在运行的 BT 边下边播会话')
+    throw new Error('当前没有正在运行的 BT 会话')
   }
   if (fileIndex < 0 || fileIndex >= activeSession.files.length) {
     throw new Error('无效的视频文件索引')
@@ -529,23 +676,38 @@ export function getBtStreamStatus(): BtStreamStatus {
   return buildStatusSnapshot()
 }
 
-export async function clearBtCache(): Promise<{ cleared: boolean }> {
+export async function clearBtCache(): Promise<{ cleared: boolean; freedBytes: number }> {
+  const before = getBtCacheStats().totalBytes
   await destroyActiveEngine(true)
   const root = getBtCacheRoot()
   try {
     if (existsSync(root)) {
-      rmSync(root, { recursive: true, force: true })
+      for (const name of readdirSync(root)) {
+        try {
+          rmSync(path.join(root, name), { recursive: true, force: true })
+        } catch {
+          // 忽略部分被占用文件
+        }
+      }
+    } else {
+      mkdirSync(root, { recursive: true })
     }
-    mkdirSync(root, { recursive: true })
   } catch {
-    // 忽略部分被占用文件
+    // 忽略目录访问异常
   }
   broadcastStatus()
-  return { cleared: true }
+  return { cleared: true, freedBytes: before }
 }
 
 export function shutdownBtStreamer(): void {
   stopStatusTimer()
+  let cleanupOnQuit = false
+  try {
+    cleanupOnQuit = getSettingsBundle().tools.btCacheRetentionDays === 0
+  } catch {
+    // ignore
+  }
+  const prevCacheDir = activeSession?.cacheDir ?? null
   if (activeSession) {
     try {
       activeSession.engine.destroy()
@@ -553,6 +715,16 @@ export function shutdownBtStreamer(): void {
       // ignore
     }
     activeSession = null
+  }
+  if (cleanupOnQuit && prevCacheDir && existsSync(prevCacheDir)) {
+    try {
+      rmSync(prevCacheDir, { recursive: true, force: true })
+    } catch {
+      // ignore
+    }
+  }
+  if (cleanupOnQuit) {
+    pruneBtCache()
   }
   if (httpServer) {
     try {

@@ -1,7 +1,9 @@
-import { ipcMain, type BrowserWindow } from 'electron'
+import { dialog, ipcMain, type BrowserWindow } from 'electron'
+import { basename } from 'path'
 import { searchBtResources } from '@main/services/anime/bt-sources'
 import {
   clearBtCache,
+  getBtCacheStats,
   getBtStreamStatus,
   selectBtStreamFile,
   setBtStatusWindowGetter,
@@ -13,6 +15,7 @@ import {
   setActiveStreamHeaders
 } from '@main/services/anime/header-proxy'
 import { listWatchHistory, saveWatchProgress } from '@main/services/anime/history'
+import { authorizePickedLocalMedia } from '@main/services/anime/media-sources'
 import {
   fetchSourceDetail,
   searchAnimeAcrossSources,
@@ -160,6 +163,8 @@ export function registerAnimeIpc(getMainWindow: () => BrowserWindow | null): voi
 
   ipcMain.handle(IPC_CHANNELS.ANIME_BT_GET_STATUS, () => getBtStreamStatus())
 
+  ipcMain.handle(IPC_CHANNELS.ANIME_BT_CACHE_STATS, () => getBtCacheStats())
+
   ipcMain.handle(IPC_CHANNELS.ANIME_BT_CLEAR_CACHE, () => clearBtCache())
 
   ipcMain.handle(
@@ -233,4 +238,29 @@ export function registerAnimeIpc(getMainWindow: () => BrowserWindow | null): voi
   })
 
   ipcMain.handle(IPC_CHANNELS.PLAYER_GET_MPV_STATUS, () => getMpvStatus())
+
+  ipcMain.handle(IPC_CHANNELS.PLAYER_PICK_LOCAL_VIDEO, async () => {
+    const win = getMainWindow()
+    const options: Electron.OpenDialogOptions = {
+      title: '选择本地视频文件',
+      properties: ['openFile'],
+      filters: [
+        {
+          name: '视频文件',
+          extensions: ['mp4', 'mkv', 'webm', 'mov', 'avi', 'flv', 'ts', 'm4v']
+        }
+      ]
+    }
+    const res = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options)
+    if (res.canceled || res.filePaths.length === 0) return null
+    const filePath = res.filePaths[0]
+    const playUrl = authorizePickedLocalMedia(filePath)
+    return {
+      filePath,
+      fileName: basename(filePath),
+      playUrl
+    }
+  })
 }

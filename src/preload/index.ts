@@ -193,6 +193,7 @@ const api: KohakuApi = {
     stopBtStream: (removeCache?: boolean) =>
       ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_STOP_STREAM, removeCache),
     getBtStreamStatus: () => ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_GET_STATUS),
+    getBtCacheStats: () => ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_CACHE_STATS),
     clearBtCache: () => ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_CLEAR_CACHE),
     onBtStatusChanged: (callback) => {
       const listener = (_event: Electron.IpcRendererEvent, status: BtStreamStatus) =>
@@ -227,7 +228,8 @@ const api: KohakuApi = {
       return () => {
         ipcRenderer.removeListener(IPC_CHANNELS.PLAYER_MPV_STATUS_CHANGED, listener)
       }
-    }
+    },
+    pickLocalVideo: () => ipcRenderer.invoke(IPC_CHANNELS.PLAYER_PICK_LOCAL_VIDEO)
   },
   dashboard: {
     getSummary: () => ipcRenderer.invoke(IPC_CHANNELS.DASHBOARD_GET_SUMMARY)

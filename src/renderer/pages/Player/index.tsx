@@ -16,7 +16,8 @@ import {
   SlidersHorizontal,
   Square,
   Trash2,
-  Tv
+  Tv,
+  X
 } from 'lucide-react'
 import { DanmakuCanvas } from '@renderer/components/DanmakuCanvas'
 import { GlassCard } from '@renderer/components/GlassCard'
@@ -60,7 +61,9 @@ function formatTime(sec: number): string {
 export function PlayerPage() {
   const pushToast = useAppStore((s) => s.pushToast)
   const mediaTarget = usePlayerStore((s) => s.mediaTarget)
+  const playKey = usePlayerStore((s) => s.playKey)
   const openInPlayer = usePlayerStore((s) => s.openInPlayer)
+  const clearMediaTarget = usePlayerStore((s) => s.clearMediaTarget)
   const danmakuSettings = usePlayerStore((s) => s.danmakuSettings)
   const updateDanmakuSettings = usePlayerStore((s) => s.updateDanmakuSettings)
 
@@ -242,6 +245,7 @@ export function PlayerPage() {
         })
       } else {
         video.src = mediaTarget.url
+        video.load()
         video.onloadedmetadata = () => {
           if (!disposed) seekToStart()
         }
@@ -266,12 +270,23 @@ export function PlayerPage() {
         hlsRef.current.destroy()
         hlsRef.current = null
       }
+      video.onloadedmetadata = null
+      video.onerror = null
       video.pause()
       video.removeAttribute('src')
       video.load()
       void window.api.player.clearStreamHeaders()
     }
-  }, [mediaTarget, persistProgress])
+  }, [mediaTarget, playKey, persistProgress])
+
+  // 应用窗口关闭前兜底保存当前观看进度
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      void persistProgress(true)
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [persistProgress])
 
   // 播放倍速同步
   useEffect(() => {
@@ -369,44 +384,47 @@ export function PlayerPage() {
       setMpvStatus(status)
       pushToast('已移交外部 MPV 播放，主进程正在实时监听进度', 'success')
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '启动 MPV 失败', 'error')
+      setMpvStatus({ running: false, positionSec: 0, durationSec: 0 })
+      const msg =
+        err instanceof Error
+          ? err.message.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '')
+          : '启动 MPV 失败'
+      pushToast(msg, 'error')
     }
   }
 
-  const handlePickLocalVideo = async (useMpvDirectly: boolean) => {
-    const filePath = await window.api.dialog.pickFile({
-      title: '选择本地视频文件',
-      filters: [
-        {
-          name: '视频文件',
-          extensions: ['mp4', 'mkv', 'webm', 'mov', 'avi', 'flv', 'ts', 'm4v']
-        }
-      ]
-    })
-    if (!filePath) return
+  const handlePickLocalVideo = async () => {
+    try {
+      const picked = await window.api.player.pickLocalVideo()
+      if (!picked) return
 
-    const fileName = filePath.split(/[/\\]/).pop() || '本地视频'
-    if (useMpvDirectly || /\.(mkv|avi|flv|ts)$/i.test(filePath)) {
-      try {
-        const status = await window.api.player.launchMpv({
-          urlOrPath: filePath,
-          title: fileName
-        })
-        setMpvStatus(status)
-        pushToast(`已使用外部 MPV 打开「${fileName}」`, 'success')
-      } catch (err) {
-        pushToast(err instanceof Error ? err.message : '启动 MPV 失败', 'error')
+      if (btStatus.active) {
+        setBtStatus((prev) => ({
+          ...prev,
+          active: false,
+          state: 'idle',
+          downloadSpeedBytesPerSec: 0,
+          uploadSpeedBytesPerSec: 0,
+          peers: 0
+        }))
+        void window.api.anime.stopBtStream(false).catch(() => {})
       }
-      return
-    }
 
-    openInPlayer({
-      title: fileName,
-      url: `file:///${filePath.replace(/\\/g, '/')}`,
-      localFilePath: filePath,
-      isHls: false
-    })
-    setShowQuickOpen(false)
+      const cleanTitle = picked.fileName.replace(/\.[^.]+$/, '') || '本地视频'
+      openInPlayer({
+        title: cleanTitle,
+        url: picked.playUrl,
+        localFilePath: picked.filePath,
+        isHls: false
+      })
+      setShowQuickOpen(false)
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '')
+          : '打开本地视频失败'
+      pushToast(msg, 'error')
+    }
   }
 
   const handleOpenCustomUrl = async () => {
@@ -429,7 +447,7 @@ export function PlayerPage() {
           btFileName: res.fileName
         })
         setShowQuickOpen(false)
-        pushToast(`已建立 BT 边下边播流：${res.fileName}`, 'success')
+        pushToast(`已建立 BT 流：${res.fileName}`, 'success')
       } catch (err) {
         pushToast(err instanceof Error ? err.message : '解析磁力/种子失败', 'error')
       } finally {
@@ -442,6 +460,17 @@ export function PlayerPage() {
       pushToast('请输入有效的视频流 URL（.m3u8 / .mp4）或磁力链接（magnet:?）', 'error')
       return
     }
+    if (btStatus.active) {
+      setBtStatus((prev) => ({
+        ...prev,
+        active: false,
+        state: 'idle',
+        downloadSpeedBytesPerSec: 0,
+        uploadSpeedBytesPerSec: 0,
+        peers: 0
+      }))
+      void window.api.anime.stopBtStream(false).catch(() => {})
+    }
     openInPlayer({
       title: customTitle.trim() || '在线视频流',
       url,
@@ -449,6 +478,46 @@ export function PlayerPage() {
       headers: customReferer.trim() ? { referer: customReferer.trim() } : undefined
     })
     setShowQuickOpen(false)
+  }
+
+  const handleCloseVideo = async () => {
+    void persistProgress(true)
+    if (hlsRef.current) {
+      hlsRef.current.destroy()
+      hlsRef.current = null
+    }
+    const video = videoRef.current
+    if (video) {
+      video.onloadedmetadata = null
+      video.onerror = null
+      video.pause()
+      video.removeAttribute('src')
+      video.load()
+    }
+    const wasBt = Boolean(mediaTarget?.btSessionId)
+    setStreamError(null)
+    setStreamReady(false)
+    setDanmakuItems([])
+    setDanmakuMatches([])
+    setSelectedDanmakuEpId(null)
+    clearMediaTarget()
+    void window.api.player.clearStreamHeaders()
+
+    if (wasBt || btStatus.active) {
+      setBtStatus((prev) => ({
+        ...prev,
+        active: false,
+        state: 'idle',
+        downloadSpeedBytesPerSec: 0,
+        uploadSpeedBytesPerSec: 0,
+        peers: 0
+      }))
+      try {
+        await window.api.anime.stopBtStream(false)
+      } catch {
+        // 忽略后台已停止的情况
+      }
+    }
   }
 
   const handleSelectBtFile = async (fileIndex: number) => {
@@ -469,9 +538,32 @@ export function PlayerPage() {
   }
 
   const handleStopBtStream = async (removeCache: boolean) => {
+    // 若当前正在播放该 BT 流，立即中断 <video> 解析并清空播放状态，避免流关闭后误触发解码失败提示
+    if (mediaTarget?.btSessionId) {
+      const video = videoRef.current
+      if (video) {
+        video.onerror = null
+        video.onloadedmetadata = null
+        video.pause()
+        video.removeAttribute('src')
+        video.load()
+      }
+      setStreamError(null)
+      setStreamReady(false)
+      clearMediaTarget()
+    }
+    setBtStatus((prev) => ({
+      ...prev,
+      active: false,
+      state: 'idle',
+      downloadSpeedBytesPerSec: 0,
+      uploadSpeedBytesPerSec: 0,
+      peers: 0
+    }))
+
     try {
       await window.api.anime.stopBtStream(removeCache)
-      pushToast(removeCache ? '已停止 BT 边下边播并清理缓存' : '已停止 BT 边下边播', 'info')
+      pushToast(removeCache ? '已停止 BT 流并清理缓存' : '已停止 BT 流', 'info')
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '停止 BT 失败', 'error')
     }
@@ -559,109 +651,28 @@ export function PlayerPage() {
           </button>
 
           {mediaTarget && (
-            <button
-              type="button"
-              onClick={() => void handleSwitchToMpv()}
-              className="flex items-center gap-1.5 rounded-lg bg-[var(--accent-color)] px-3.5 py-1.5 text-xs font-medium text-white shadow-sm transition hover:brightness-110"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              切换至 MPV 播放
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => void handleSwitchToMpv()}
+                className="flex items-center gap-1.5 rounded-lg bg-[var(--accent-color)] px-3.5 py-1.5 text-xs font-medium text-white shadow-sm transition hover:brightness-110 cursor-pointer"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                切换至 MPV 播放
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCloseVideo()}
+                className="flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-300 transition hover:bg-rose-500/20 cursor-pointer"
+                title="关闭当前视频并返回空白播放器"
+              >
+                <X className="h-3.5 w-3.5" />
+                关闭视频
+              </button>
+            </>
           )}
         </div>
       </div>
-
-      {/* 内置 BT 边下边播状态 HUD */}
-      {btStatus.active && (
-        <GlassCard className="space-y-2 border-emerald-400/40 bg-emerald-500/10 px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <Magnet className="h-4 w-4 shrink-0 text-emerald-300" />
-              <div className="min-w-0 text-xs">
-                <div className="truncate font-medium text-[var(--text-primary)]">
-                  BT 边下边播：{btStatus.fileName || '正在获取种子元数据...'}
-                </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-secondary)]">
-                  <span>
-                    状态：
-                    {btStatus.state === 'fetching_metadata'
-                      ? '解析元数据'
-                      : btStatus.state === 'ready'
-                        ? '已完整缓存'
-                        : btStatus.state === 'streaming'
-                          ? '边下边播中'
-                          : '缓冲中'}
-                  </span>
-                  <span className="text-emerald-300">
-                    ↓ {formatSpeed(btStatus.downloadSpeedBytesPerSec)}
-                  </span>
-                  <span>节点 {btStatus.peers} Peers</span>
-                  <span>
-                    已缓冲 {formatSize(btStatus.downloadedBytes)} /{' '}
-                    {formatSize(btStatus.fileSize)} ({Math.round(btStatus.progress * 100)}%)
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {btStatus.files.filter((f) => f.isVideo).length > 1 && (
-                <select
-                  value={btStatus.fileIndex}
-                  onChange={(e) => void handleSelectBtFile(Number(e.target.value))}
-                  className="max-w-[200px] rounded-lg border border-[var(--glass-border)] bg-black/40 px-2 py-1 text-[11px] text-[var(--text-primary)] outline-none"
-                >
-                  {btStatus.files
-                    .filter((f) => f.isVideo)
-                    .map((f) => (
-                      <option key={f.index} value={f.index} className="bg-zinc-900">
-                        {f.name}
-                      </option>
-                    ))}
-                </select>
-              )}
-
-              {btStatus.magnetUrl && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(btStatus.magnetUrl!)
-                    pushToast('已复制磁力链接', 'success')
-                  }}
-                  className="flex items-center gap-1 rounded-lg border border-[var(--glass-border)] bg-white/5 px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-white/10"
-                >
-                  <Copy className="h-3 w-3" /> 复制磁力
-                </button>
-              )}
-
-              {btStatus.cacheDir && (
-                <button
-                  type="button"
-                  onClick={() => void window.api.shell.openPath(btStatus.cacheDir!)}
-                  className="flex items-center gap-1 rounded-lg border border-[var(--glass-border)] bg-white/5 px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-white/10"
-                >
-                  <FolderOpen className="h-3 w-3" /> 缓存目录
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => void handleStopBtStream(true)}
-                className="flex items-center gap-1 rounded-lg border border-rose-400/40 bg-rose-500/15 px-2.5 py-1 text-[11px] text-rose-200 hover:bg-rose-500/25"
-              >
-                <Trash2 className="h-3 w-3" /> 停止并清缓存
-              </button>
-            </div>
-          </div>
-
-          <div className="h-1 w-full overflow-hidden rounded-full bg-white/10">
-            <div
-              className="h-full bg-emerald-400 transition-all duration-500"
-              style={{ width: `${Math.min(100, Math.round(btStatus.progress * 100))}%` }}
-            />
-          </div>
-        </GlassCard>
-      )}
 
       {/* 外部 MPV 运行状态横幅 */}
       {mpvStatus.running && (
@@ -688,8 +699,12 @@ export function PlayerPage() {
 
           <button
             type="button"
-            onClick={() => void window.api.player.stopMpv()}
-            className="flex items-center gap-1 rounded-lg border border-rose-400/40 bg-rose-500/15 px-3 py-1 text-xs text-rose-200 transition hover:bg-rose-500/25"
+            onClick={() => {
+              void window.api.player.stopMpv().finally(() => {
+                setMpvStatus({ running: false, positionSec: 0, durationSec: 0 })
+              })
+            }}
+            className="flex items-center gap-1 rounded-lg border border-rose-400/40 bg-rose-500/15 px-3 py-1 text-xs text-rose-200 transition hover:bg-rose-500/25 cursor-pointer"
           >
             <Square className="h-3 w-3" /> 结束 MPV
           </button>
@@ -702,6 +717,7 @@ export function PlayerPage() {
               {mediaTarget ? (
                 <>
                   <video
+                    key={playKey}
                     ref={videoRef}
                     controls
                     playsInline
@@ -797,10 +813,10 @@ export function PlayerPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => void handlePickLocalVideo(true)}
+                      onClick={() => void handlePickLocalVideo()}
                       className="rounded-lg border border-[var(--glass-border)] bg-[var(--glass-surface)] px-4 py-2 text-xs text-[var(--text-primary)] hover:border-[var(--accent-color)]"
                     >
-                      MPV 打开本地视频
+                      本地视频
                     </button>
                   </div>
                 </div>
@@ -836,6 +852,98 @@ export function PlayerPage() {
             </div>
           </div>
       </GlassCard>
+
+      {/* 内置 BT 缓冲进度条 */}
+      {btStatus.active && (
+        <GlassCard className="space-y-2 border-emerald-400/40 bg-emerald-500/10 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Magnet className="h-4 w-4 shrink-0 text-emerald-300" />
+              <div className="min-w-0 text-xs">
+                <div className="truncate font-medium text-[var(--text-primary)]">
+                  {btStatus.fileName || '正在获取种子元数据...'}
+                </div>
+                <div className="mt-0.5 flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-secondary)]">
+                  <span>
+                    状态：
+                    {btStatus.state === 'fetching_metadata'
+                      ? '解析元数据'
+                      : btStatus.state === 'ready'
+                        ? '已完整缓存'
+                        : btStatus.state === 'streaming'
+                          ? '播放中'
+                          : '缓冲中'}
+                  </span>
+                  <span className="text-emerald-300">
+                    ↓ {formatSpeed(btStatus.downloadSpeedBytesPerSec)}
+                  </span>
+                  <span>节点 {btStatus.peers} Peers</span>
+                  <span>
+                    已缓冲 {formatSize(btStatus.downloadedBytes)} /{' '}
+                    {formatSize(btStatus.fileSize)} ({Math.round(btStatus.progress * 100)}%)
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {btStatus.files.filter((f) => f.isVideo).length > 1 && (
+                <select
+                  value={btStatus.fileIndex}
+                  onChange={(e) => void handleSelectBtFile(Number(e.target.value))}
+                  className="max-w-[200px] rounded-lg border border-[var(--glass-border)] bg-black/40 px-2 py-1 text-[11px] text-[var(--text-primary)] outline-none"
+                >
+                  {btStatus.files
+                    .filter((f) => f.isVideo)
+                    .map((f) => (
+                      <option key={f.index} value={f.index} className="bg-zinc-900">
+                        {f.name}
+                      </option>
+                    ))}
+                </select>
+              )}
+
+              {btStatus.magnetUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(btStatus.magnetUrl!)
+                    pushToast('已复制磁力链接', 'success')
+                  }}
+                  className="flex items-center gap-1 rounded-lg border border-[var(--glass-border)] bg-white/5 px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-white/10"
+                >
+                  <Copy className="h-3 w-3" /> 复制磁力
+                </button>
+              )}
+
+              {btStatus.cacheDir && (
+                <button
+                  type="button"
+                  onClick={() => void window.api.shell.openPath(btStatus.cacheDir!)}
+                  className="flex items-center gap-1 rounded-lg border border-[var(--glass-border)] bg-white/5 px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-white/10"
+                >
+                  <FolderOpen className="h-3 w-3" /> 缓存目录
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void handleStopBtStream(true)}
+                className="flex items-center gap-1 rounded-lg border border-rose-400/40 bg-rose-500/15 px-2.5 py-1 text-[11px] text-rose-200 hover:bg-rose-500/25"
+              >
+                <Trash2 className="h-3 w-3" /> 停止并清缓存
+              </button>
+            </div>
+          </div>
+
+          <div className="h-1 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full bg-emerald-400 transition-all duration-500"
+              style={{ width: `${Math.min(100, Math.round(btStatus.progress * 100))}%` }}
+            />
+          </div>
+        </GlassCard>
+      )}
 
       {/* 下方配置面板：快速打开流 / 本地文件 */}
       {showQuickOpen && (
@@ -881,9 +989,9 @@ export function PlayerPage() {
               </button>
               <button
                 type="button"
-                onClick={() => void handlePickLocalVideo(true)}
+                onClick={() => void handlePickLocalVideo()}
                 className="flex items-center gap-1.5 rounded-lg border border-[var(--glass-border)] bg-[var(--glass-surface)] px-3 py-2 text-xs text-[var(--text-primary)] hover:border-[var(--accent-color)]"
-                title="使用外部 MPV 打开本地 MKV/MP4"
+                title="选择本地视频并在内置播放器播放"
               >
                 <FolderOpen className="h-3.5 w-3.5" /> 本地视频
               </button>

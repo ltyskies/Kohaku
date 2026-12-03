@@ -43,7 +43,7 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [toggleNsfwSafeMode])
 
-  const renderPage = () => {
+  const renderNonPlayerPage = () => {
     switch (activePage) {
       case 'dashboard':
         return <DashboardPage />
@@ -51,10 +51,10 @@ export function App() {
         return <GalgamePage />
       case 'anime':
         return <AnimePage />
-      case 'player':
-        return <PlayerPage />
       case 'settings':
         return <SettingsPage />
+      case 'player':
+        return null
     }
   }
 
@@ -88,20 +88,30 @@ export function App() {
               <div className="flex h-full items-center justify-center text-sm text-[var(--text-muted)]">
                 正在加载 Kohaku 本地配置...
               </div>
-            ) : theme.reduceMotion ? (
-              renderPage()
             ) : (
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={activePage}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.16, ease: 'easeOut' }}
-                >
-                  {renderPage()}
-                </motion.div>
-              </AnimatePresence>
+              <>
+                {/* 播放器常驻保活：切换其他页面时保持后台播放与当前进度，直到切换新视频、手动关闭视频或退出应用 */}
+                <div className={activePage === 'player' ? 'block' : 'hidden'}>
+                  <PlayerPage />
+                </div>
+
+                {activePage !== 'player' &&
+                  (theme.reduceMotion ? (
+                    renderNonPlayerPage()
+                  ) : (
+                    <AnimatePresence mode="wait">
+                      <motion.div
+                        key={activePage}
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ duration: 0.16, ease: 'easeOut' }}
+                      >
+                        {renderNonPlayerPage()}
+                      </motion.div>
+                    </AnimatePresence>
+                  ))}
+              </>
             )}
           </main>
         </div>

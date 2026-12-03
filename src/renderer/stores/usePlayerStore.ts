@@ -13,6 +13,7 @@ export interface DanmakuSettings {
 
 interface PlayerStoreState {
   mediaTarget: PlayerMediaTarget | null
+  playKey: number
   danmakuSettings: DanmakuSettings
   openInPlayer: (target: PlayerMediaTarget) => void
   clearMediaTarget: () => void
@@ -30,10 +31,11 @@ const DEFAULT_DANMAKU_SETTINGS: DanmakuSettings = {
 
 export const usePlayerStore = create<PlayerStoreState>((set) => ({
   mediaTarget: null,
+  playKey: 0,
   danmakuSettings: DEFAULT_DANMAKU_SETTINGS,
 
   openInPlayer: (target) => {
-    set({ mediaTarget: target })
+    set((state) => ({ mediaTarget: target, playKey: state.playKey + 1 }))
     useAppStore.getState().setActivePage('player')
   },
 

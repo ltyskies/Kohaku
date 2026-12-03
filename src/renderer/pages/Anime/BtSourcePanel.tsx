@@ -203,10 +203,10 @@ export function BtSourcePanel({
         btFileName: result.fileName
       })
 
-      pushToast(`已建立 BT 边下边播流：${result.fileName}`, 'success')
+      pushToast(`已建立 BT 流：${result.fileName}`, 'success')
       onCloseDrawer()
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '启动 BT 边下边播失败', 'error')
+      pushToast(err instanceof Error ? err.message : '启动 BT 流失败', 'error')
     } finally {
       setStartingId(null)
     }
@@ -520,7 +520,7 @@ export function BtSourcePanel({
                     ) : (
                       <>
                         <Play className="h-3.5 w-3.5" />
-                        边下边播
+                        播放
                       </>
                     )}
                   </button>

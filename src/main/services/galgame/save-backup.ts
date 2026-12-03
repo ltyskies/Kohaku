@@ -1,4 +1,3 @@
-import { app } from 'electron'
 import AdmZip from 'adm-zip'
 import { randomUUID } from 'crypto'
 import { existsSync, mkdirSync, statSync, unlinkSync } from 'fs'
@@ -7,6 +6,7 @@ import { join, resolve } from 'path'
 import { desc, eq } from 'drizzle-orm'
 import { getDb } from '@main/db/client'
 import { gameBackups } from '@main/db/schema'
+import { resolveInstallSubdir } from '@main/services/paths'
 import { getSettingsBundle } from '@main/services/settings'
 import type {
   GameBackup,
@@ -63,11 +63,12 @@ export function resolveSaveDir(rawPath: string): SaveDirCheckResult {
 function getBackupRootDir(): string {
   const { tools } = getSettingsBundle()
   const customRoot = tools.defaultBackupDir.trim()
-  const root = customRoot
-    ? expandWindowsEnvVars(customRoot)
-    : join(app.getPath('userData'), 'backups', 'galgame')
-  mkdirSync(root, { recursive: true })
-  return root
+  if (customRoot) {
+    const resolved = expandWindowsEnvVars(customRoot)
+    mkdirSync(resolved, { recursive: true })
+    return resolved
+  }
+  return resolveInstallSubdir('backups', 'galgame')
 }
 
 function formatTimestamp(date: Date): string {

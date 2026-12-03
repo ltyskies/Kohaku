@@ -5,6 +5,12 @@ export interface AppToolsConfig {
   magpiePath: string
   mpvPath: string
   defaultBackupDir: string
+  btCacheDir: string
+  downloadDir: string
+  /** BT 缓存自动过期天数：0 = 切集/退出时立即清理，>0 = 保留天数，-1 = 永不自动过期 */
+  btCacheRetentionDays: number
+  /** BT 缓存容量上限（GB）：0 = 不限制，>0 = 超出后按最旧优先清理 */
+  btCacheMaxSizeGb: number
 }
 
 export interface ProxyConfig {
@@ -45,7 +51,11 @@ export const DEFAULT_TOOLS_CONFIG: AppToolsConfig = {
   localeEmulatorPath: '',
   magpiePath: '',
   mpvPath: '',
-  defaultBackupDir: ''
+  defaultBackupDir: '',
+  btCacheDir: '',
+  downloadDir: '',
+  btCacheRetentionDays: 7,
+  btCacheMaxSizeGb: 10
 }
 
 export const DEFAULT_PROXY_CONFIG: ProxyConfig = {

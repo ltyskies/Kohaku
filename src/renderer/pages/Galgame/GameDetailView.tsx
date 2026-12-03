@@ -504,7 +504,7 @@ export function GameDetailView({
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs text-[var(--text-secondary)]">
-                自定义显示名称（留空则显示原标题）
+                自定义显示名称（默认显示原标题）
               </label>
               <input
                 type="text"

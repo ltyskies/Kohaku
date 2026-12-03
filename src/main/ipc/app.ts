@@ -1,6 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron'
 import { statSync } from 'fs'
+import { join } from 'path'
 import { backupDatabase, getDbPath, restoreDatabase } from '@main/db/client'
+import { resolveInstallSubdir } from '@main/services/paths'
+import { getSettingsBundle } from '@main/services/settings'
 import { IPC_CHANNELS } from '@shared/ipc-channels'
 import type {
   AppInfo,
@@ -98,9 +101,11 @@ export function registerAppIpc(getMainWindow: () => BrowserWindow | null): void 
   ipcMain.handle(IPC_CHANNELS.DB_BACKUP, async (): Promise<BackupResult> => {
     const win = getMainWindow()
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+    const baseDir =
+      getSettingsBundle().tools.downloadDir.trim() || resolveInstallSubdir('downloads')
     const saveOptions: Electron.SaveDialogOptions = {
       title: '备份 Kohaku 数据库',
-      defaultPath: `kohaku-backup-${stamp}.db`,
+      defaultPath: join(baseDir, `kohaku-backup-${stamp}.db`),
       filters: [{ name: 'SQLite Database', extensions: ['db'] }]
     }
     const result = win

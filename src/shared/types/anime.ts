@@ -362,6 +362,12 @@ export interface BtStreamStatus {
   error?: string
 }
 
+export interface BtCacheStats {
+  cacheRoot: string
+  totalBytes: number
+  entryCount: number
+}
+
 export interface MpvLaunchInput {
   urlOrPath: string
   title: string
@@ -381,4 +387,10 @@ export interface MpvStatusEvent {
   title?: string
   error?: string
   autoSyncedToBgm?: boolean
+}
+
+export interface PickedLocalVideo {
+  filePath: string
+  fileName: string
+  playUrl: string
 }

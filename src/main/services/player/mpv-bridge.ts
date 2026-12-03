@@ -209,7 +209,10 @@ function connectPipeWithRetry(session: MpvSessionState, attempt = 0): void {
 }
 
 export function stopMpv(): void {
-  if (!activeSession) return
+  if (!activeSession) {
+    emitStatus({ running: false, positionSec: 0, durationSec: 0 })
+    return
+  }
   const session = activeSession
   try {
     if (!session.proc.killed) {
@@ -221,7 +224,7 @@ export function stopMpv(): void {
   cleanupSession(session)
 }
 
-export function launchMpv(input: MpvLaunchInput): MpvStatusEvent {
+export async function launchMpv(input: MpvLaunchInput): Promise<MpvStatusEvent> {
   stopMpv()
 
   const { tools } = getSettingsBundle()
@@ -278,25 +281,47 @@ export function launchMpv(input: MpvLaunchInput): MpvStatusEvent {
     closed: false
   }
 
-  activeSession = session
+  return await new Promise<MpvStatusEvent>((resolve, reject) => {
+    let settled = false
 
-  proc.on('error', (err) => {
-    cleanupSession(
-      session,
-      `启动 mpv.exe 失败：${err.message}（请在「设置 -> 工具路径」配置 mpv.exe）`
-    )
+    const onSpawn = () => {
+      if (settled) return
+      settled = true
+      proc.off('error', onStartupError)
+
+      activeSession = session
+
+      proc.on('error', (err) => {
+        cleanupSession(session, `外部 MPV 运行异常：${err.message}`)
+      })
+
+      proc.on('exit', () => {
+        cleanupSession(session)
+      })
+
+      // 延迟 450ms 等待 MPV 初始化 Named Pipe
+      session.connectTimer = setTimeout(() => {
+        connectPipeWithRetry(session, 0)
+      }, 450)
+
+      const initialStatus = getMpvStatus()
+      emitStatus(initialStatus)
+      resolve(initialStatus)
+    }
+
+    const onStartupError = (err: Error) => {
+      if (settled) return
+      settled = true
+      proc.off('spawn', onSpawn)
+      session.closed = true
+      reject(
+        new Error(
+          `启动 mpv.exe 失败：${err.message}（请在「设置 -> 工具路径」配置 mpv.exe）`
+        )
+      )
+    }
+
+    proc.once('spawn', onSpawn)
+    proc.once('error', onStartupError)
   })
-
-  proc.on('exit', () => {
-    cleanupSession(session)
-  })
-
-  // 延迟 450ms 等待 MPV 初始化 Named Pipe
-  session.connectTimer = setTimeout(() => {
-    connectPipeWithRetry(session, 0)
-  }, 450)
-
-  const initialStatus = getMpvStatus()
-  emitStatus(initialStatus)
-  return initialStatus
 }

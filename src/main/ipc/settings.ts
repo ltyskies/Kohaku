@@ -1,6 +1,8 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { randomUUID } from 'crypto'
 import { readFileSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { resolveInstallSubdir } from '@main/services/paths'
 import {
   deleteSecret,
   getSecretStatus,
@@ -57,9 +59,11 @@ export function registerSettingsIpc(getMainWindow: () => BrowserWindow | null): 
     async (_event, preset: ThemePreset): Promise<ThemeExportResult> => {
       const win = getMainWindow()
       const safeName = (preset.name || 'kohaku-theme').replace(/[\\/:*?"<>|]/g, '_')
+      const baseDir =
+        getSettingsBundle().tools.downloadDir.trim() || resolveInstallSubdir('downloads')
       const saveOptions: Electron.SaveDialogOptions = {
         title: '导出主题预设',
-        defaultPath: `${safeName}.kohaku-theme.json`,
+        defaultPath: join(baseDir, `${safeName}.kohaku-theme.json`),
         filters: [{ name: 'Kohaku Theme JSON', extensions: ['json'] }]
       }
       const result = win

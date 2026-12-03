@@ -12,6 +12,7 @@ import type {
   BgmLoginResult,
   BgmSubjectDetail,
   BgmUserProfile,
+  BtCacheStats,
   BtSearchInput,
   BtSearchResult,
   BtStreamStartInput,
@@ -21,6 +22,7 @@ import type {
   DandanEpisodeMatch,
   MpvLaunchInput,
   MpvStatusEvent,
+  PickedLocalVideo,
   SaveWatchProgressInput,
   SaveWatchProgressResult,
   SniffedStreamResult,
@@ -224,7 +226,8 @@ export interface KohakuApi {
     selectBtStreamFile: (fileIndex: number) => Promise<BtStreamStartResult>
     stopBtStream: (removeCache?: boolean) => Promise<void>
     getBtStreamStatus: () => Promise<BtStreamStatus>
-    clearBtCache: () => Promise<{ cleared: boolean }>
+    getBtCacheStats: () => Promise<BtCacheStats>
+    clearBtCache: () => Promise<{ cleared: boolean; freedBytes: number }>
     onBtStatusChanged: (callback: (status: BtStreamStatus) => void) => () => void
   }
   player: {
@@ -248,6 +251,7 @@ export interface KohakuApi {
     stopMpv: () => Promise<void>
     getMpvStatus: () => Promise<MpvStatusEvent>
     onMpvStatusChanged: (callback: (status: MpvStatusEvent) => void) => () => void
+    pickLocalVideo: () => Promise<PickedLocalVideo | null>
   }
   dashboard: {
     getSummary: () => Promise<DashboardSummary>

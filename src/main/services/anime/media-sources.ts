@@ -159,26 +159,50 @@ function isPathInsideRoot(targetPath: string, rootPath: string): boolean {
   return normTarget.startsWith(prefix)
 }
 
+const pickedLocalMediaTokens = new Map<string, string>()
+
+export function authorizePickedLocalMedia(filePath: string): string {
+  const resolved = resolve(filePath)
+  const ext = extname(resolved).toLowerCase()
+  if (!VIDEO_EXTENSIONS.has(ext) || !existsSync(resolved)) {
+    throw new Error('所选文件不存在或不是受支持的视频格式')
+  }
+  const token = randomUUID()
+  pickedLocalMediaTokens.set(token, resolved)
+  return `${LOCAL_MEDIA_SCHEME}://file?token=${encodeURIComponent(token)}`
+}
+
 export function registerLocalMediaProtocol(): void {
   protocol.handle(LOCAL_MEDIA_SCHEME, (request) => {
     try {
       const url = new URL(request.url)
-      const sourceId = url.searchParams.get('sourceId') || ''
-      const filePathParam = url.searchParams.get('path') || ''
-      if (!sourceId || !filePathParam) {
-        return new Response('Bad Request', { status: 400 })
-      }
+      const token = url.searchParams.get('token') || ''
+      let targetPath = ''
 
-      const source = listMediaSources().find(
-        (s) => s.id === sourceId && s.type === 'local'
-      )
-      if (!source) {
-        return new Response('Forbidden', { status: 403 })
-      }
+      if (token) {
+        const authorizedPath = pickedLocalMediaTokens.get(token)
+        if (!authorizedPath) {
+          return new Response('Forbidden', { status: 403 })
+        }
+        targetPath = authorizedPath
+      } else {
+        const sourceId = url.searchParams.get('sourceId') || ''
+        const filePathParam = url.searchParams.get('path') || ''
+        if (!sourceId || !filePathParam) {
+          return new Response('Bad Request', { status: 400 })
+        }
 
-      const targetPath = resolve(filePathParam)
-      if (!isPathInsideRoot(targetPath, source.endpoint)) {
-        return new Response('Forbidden', { status: 403 })
+        const source = listMediaSources().find(
+          (s) => s.id === sourceId && s.type === 'local'
+        )
+        if (!source) {
+          return new Response('Forbidden', { status: 403 })
+        }
+
+        targetPath = resolve(filePathParam)
+        if (!isPathInsideRoot(targetPath, source.endpoint)) {
+          return new Response('Forbidden', { status: 403 })
+        }
       }
 
       const ext = extname(targetPath).toLowerCase()

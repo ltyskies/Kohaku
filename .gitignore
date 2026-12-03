@@ -9,7 +9,10 @@ release/
 .vite/
 *.tsbuildinfo
 
-# Local SQLite & logs
+# Local SQLite, cache & logs
+bt-cache/
+downloads/
+backups/
 *.db
 *.db-shm
 *.db-wal

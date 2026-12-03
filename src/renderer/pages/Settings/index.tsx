@@ -11,7 +11,7 @@ type SettingsTab = 'theme' | 'accounts' | 'tools' | 'data'
 const TABS: { id: SettingsTab; label: string; icon: typeof Palette }[] = [
   { id: 'theme', label: '外观与主题', icon: Palette },
   { id: 'accounts', label: '账号与凭证', icon: KeyRound },
-  { id: 'tools', label: '外部工具与代理', icon: Wrench },
+  { id: 'tools', label: '路径、工具与代理', icon: Wrench },
   { id: 'data', label: '数据库与关于', icon: Database }
 ]
 

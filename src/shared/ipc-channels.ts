@@ -95,6 +95,7 @@ export const IPC_CHANNELS = {
   ANIME_BT_STOP_STREAM: 'anime:bt-stop-stream',
   ANIME_BT_GET_STATUS: 'anime:bt-get-status',
   ANIME_BT_CLEAR_CACHE: 'anime:bt-clear-cache',
+  ANIME_BT_CACHE_STATS: 'anime:bt-cache-stats',
   ANIME_BT_STATUS_CHANGED: 'anime:bt-status-changed',
 
   // 播放器防盗链 Header 代理、弹幕、历史与外部 MPV
@@ -108,6 +109,7 @@ export const IPC_CHANNELS = {
   PLAYER_STOP_MPV: 'player:stop-mpv',
   PLAYER_GET_MPV_STATUS: 'player:get-mpv-status',
   PLAYER_MPV_STATUS_CHANGED: 'player:mpv-status-changed',
+  PLAYER_PICK_LOCAL_VIDEO: 'player:pick-local-video',
 
   // 统一仪表盘与统计
   DASHBOARD_GET_SUMMARY: 'dashboard:get-summary',

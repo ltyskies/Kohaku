@@ -1,6 +1,7 @@
 import { desc } from 'drizzle-orm'
 import { getDb } from '@main/db/client'
 import { animeWatchHistory, games, gameSessions } from '@main/db/schema'
+import { getLocalWatchedThreshold, getWatchStats } from '@main/services/anime/history'
 import { resolveBangumiSubjectTitle } from '@main/services/api/bangumi'
 import type {
   DashboardSummary,
@@ -60,7 +61,8 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
   const totalGameSessions = allSessions.length
 
   // 2. 基础追番统计
-  const totalAnimeEpisodesWatched = allWatchHistory.length
+  const threshold = getLocalWatchedThreshold()
+  let totalAnimeEpisodesWatched = 0
   const totalAnimeSyncedCount = allWatchHistory.filter((h) => h.syncedToBgm === 1).length
   let totalAnimeWatchSec = 0
 
@@ -96,23 +98,21 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
   }
 
   for (const history of allWatchHistory) {
-    const rawSec =
-      history.positionSec > 0
-        ? history.durationSec > 0
-          ? Math.min(history.positionSec, history.durationSec)
-          : history.positionSec
-        : history.syncedToBgm === 1
-          ? history.durationSec > 0
-            ? history.durationSec
-            : 1440
-          : 0
-    const sec = Math.max(0, Math.round(rawSec))
+    const { watchedSec, watchedAt, completedAt } = getWatchStats(history, threshold)
+    const sec = Math.round(watchedSec)
     totalAnimeWatchSec += sec
-
-    if (!history.updatedAt) continue
-    const dt = new Date(history.updatedAt)
-    activeDateSet.add(formatLocalDate(dt))
-    addMonthBucket(formatLocalMonth(dt), 0, sec, 1)
+    if (sec > 0) {
+      const date = new Date(watchedAt)
+      activeDateSet.add(formatLocalDate(date))
+      addMonthBucket(formatLocalMonth(date), 0, sec, 0)
+    }
+    if (completedAt !== null) {
+      totalAnimeEpisodesWatched++
+      const date = new Date(completedAt)
+      activeDateSet.add(formatLocalDate(date))
+      addMonthBucket(formatLocalMonth(date), 0, 0, 1)
+    }
+    if (history.positionSec > 0) activeDateSet.add(formatLocalDate(new Date(history.updatedAt)))
   }
 
   // 4. 连续活跃天数 & 近 30 天活跃天数

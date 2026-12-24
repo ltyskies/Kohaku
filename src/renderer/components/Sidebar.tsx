@@ -65,12 +65,10 @@ export function Sidebar() {
 
   const handleStopMiniPlayer = (e: React.MouseEvent) => {
     e.stopPropagation()
-    const hadBt = Boolean(mediaTarget?.btSessionId)
     closePlayer()
     void window.api.player.clearStreamHeaders()
-    if (hadBt) {
-      void window.api.anime.stopBtStream(false).catch(() => {})
-    }
+    // 换源请求可能还在等待种子，尚未拿到会话 ID。
+    void window.api.anime.stopBtStream(false).catch(() => {})
   }
 
   return (

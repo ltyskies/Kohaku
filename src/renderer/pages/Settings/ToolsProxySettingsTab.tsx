@@ -73,10 +73,14 @@ export function ToolsProxySettingsTab() {
     try {
       const res = await window.api.anime.clearBtCache()
       await refreshCacheStats()
+      if (!res.cleared) {
+        pushToast('部分视频缓存无法清理，请检查目录权限或文件占用', 'error')
+        return
+      }
       pushToast(
         res.freedBytes > 0
           ? `已清空视频缓存，释放 ${formatBytes(res.freedBytes)}`
-          : '视频缓存目录已是空的',
+          : '没有可清理的视频缓存',
         'success'
       )
     } catch (err) {
@@ -195,6 +199,9 @@ export function ToolsProxySettingsTab() {
                   </span>
                 )}
               </span>
+              <div className="mt-1 text-[var(--text-muted)]">
+                仅统计和清理 kohaku-streams 下带有应用标记的缓存，旧版缓存会保留。
+              </div>
               {cacheStats?.cacheRoot && (
                 <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-muted)]">
                   {cacheStats.cacheRoot}

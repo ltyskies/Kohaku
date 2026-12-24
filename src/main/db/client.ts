@@ -1,13 +1,16 @@
 import { app } from 'electron'
-import { copyFileSync, existsSync, mkdirSync, openSync, readSync, closeSync, unlinkSync } from 'fs'
-import { dirname, join } from 'path'
+import { randomUUID } from 'crypto'
+import { constants, copyFileSync, existsSync, mkdirSync, renameSync, rmSync } from 'fs'
+import { dirname, join, resolve } from 'path'
 import Database from 'better-sqlite3'
+import { getTableColumns, getTableName } from 'drizzle-orm'
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import * as schema from './schema'
 
 let sqliteInstance: Database.Database | null = null
 let dbInstance: BetterSQLite3Database<typeof schema> | null = null
 let resolvedDbPath = ''
+let restoring = false
 
 const BOOTSTRAP_SQL = `
 CREATE TABLE IF NOT EXISTS games (
@@ -92,6 +95,9 @@ CREATE TABLE IF NOT EXISTS anime_watch_history (
   last_channel       TEXT,
   position_sec       REAL NOT NULL DEFAULT 0,
   duration_sec       REAL NOT NULL DEFAULT 0,
+  watched_sec        REAL,
+  watched_at         INTEGER,
+  completed_at       INTEGER,
   synced_to_bgm      INTEGER NOT NULL DEFAULT 0,
   updated_at         INTEGER NOT NULL,
   PRIMARY KEY (bangumi_subject_id, episode_id)
@@ -110,13 +116,34 @@ export function initDatabase(): BetterSQLite3Database<typeof schema> {
   mkdirSync(dirname(resolvedDbPath), { recursive: true })
 
   const sqlite = new Database(resolvedDbPath)
-  sqlite.pragma('journal_mode = WAL')
-  sqlite.pragma('foreign_keys = ON')
-  sqlite.exec(BOOTSTRAP_SQL)
+  try {
+    sqlite.pragma('journal_mode = WAL')
+    sqlite.pragma('foreign_keys = ON')
+    sqlite.exec(BOOTSTRAP_SQL)
+    ensureWatchProgress(sqlite)
+    dbInstance = drizzle(sqlite, { schema })
+    sqliteInstance = sqlite
+    return dbInstance
+  } catch (err) {
+    sqlite.close()
+    throw err
+  }
+}
 
-  sqliteInstance = sqlite
-  dbInstance = drizzle(sqlite, { schema })
-  return dbInstance
+function ensureWatchProgress(sqlite: Database.Database): void {
+  // CREATE TABLE IF NOT EXISTS 不会更新旧库。启动和恢复备份都走这里。
+  sqlite.transaction(() => {
+    const columns = sqlite.pragma('table_info(anime_watch_history)') as { name: string }[]
+    for (const [name, type] of [
+      ['watched_sec', 'REAL'],
+      ['watched_at', 'INTEGER'],
+      ['completed_at', 'INTEGER']
+    ]) {
+      if (!columns.some((column) => column.name === name)) {
+        sqlite.exec(`ALTER TABLE anime_watch_history ADD COLUMN ${name} ${type}`)
+      }
+    }
+  })()
 }
 
 export function getDb(): BetterSQLite3Database<typeof schema> {
@@ -141,52 +168,92 @@ export function getDbPath(): string {
 }
 
 export async function backupDatabase(destinationPath: string): Promise<void> {
+  if (resolve(destinationPath).toLowerCase() === getDbPath().toLowerCase()) {
+    throw new Error('不能将备份写入当前使用的数据库')
+  }
   const sqlite = getSqlite()
   await sqlite.backup(destinationPath)
 }
 
-export async function restoreDatabase(sourcePath: string): Promise<{ autoBackupPath: string }> {
-  if (!existsSync(sourcePath)) {
-    throw new Error('所选备份文件不存在')
-  }
-
-  // 校验 SQLite 文件头（前 16 字节为 "SQLite format 3\0"）
-  const headerBuf = Buffer.alloc(16)
-  const fd = openSync(sourcePath, 'r')
+async function prepareRestore(sourcePath: string, staged: string): Promise<void> {
+  // 使用 SQLite 的快照接口，包含尚未合并进主文件的 WAL 数据。
+  const source = new Database(sourcePath, { readonly: true, fileMustExist: true })
   try {
-    readSync(fd, headerBuf, 0, 16, 0)
+    await source.backup(staged)
   } finally {
-    closeSync(fd)
-  }
-  if (headerBuf.toString('utf8', 0, 15) !== 'SQLite format 3') {
-    throw new Error('所选文件不是有效的数据备份文件')
+    source.close()
   }
 
-  const dbPath = getDbPath()
-  const autoBackupDir = join(dirname(dbPath), 'backups')
-  mkdirSync(autoBackupDir, { recursive: true })
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-  const autoBackupPath = join(autoBackupDir, `auto-before-restore-${stamp}.db`)
-
-  // 恢复前强制先自动备份当前数据库
-  await backupDatabase(autoBackupPath)
-
-  // 关闭当前连接并清理 WAL / SHM
-  closeDatabase()
-  for (const suffix of ['-wal', '-shm']) {
-    const walPath = `${dbPath}${suffix}`
-    if (existsSync(walPath)) {
-      try {
-        unlinkSync(walPath)
-      } catch {
-        // ignore
+  const candidate = new Database(staged)
+  try {
+    if (candidate.pragma('integrity_check', { simple: true }) !== 'ok') {
+      throw new Error('数据库完整性检查失败')
+    }
+    // 只在副本中补旧版进度列。禁止通过建空表把其他 SQLite 文件当成备份。
+    ensureWatchProgress(candidate)
+    for (const table of Object.values(schema)) {
+      const name = getTableName(table)
+      const columns = candidate.pragma(`table_info(${name})`) as { name: string }[]
+      const names = new Set(columns.map((column) => column.name))
+      if (Object.values(getTableColumns(table)).some((column) => !names.has(column.name))) {
+        throw new Error(`备份表 ${name} 缺失或不兼容`)
       }
     }
+  } finally {
+    candidate.close()
   }
+}
 
-  copyFileSync(sourcePath, dbPath)
-  initDatabase()
-  return { autoBackupPath }
+export async function restoreDatabase(sourcePath: string): Promise<{ autoBackupPath: string }> {
+  if (restoring) throw new Error('正在恢复数据库，请稍后重试')
+  if (!existsSync(sourcePath)) throw new Error('所选备份文件不存在')
+  const dbPath = getDbPath()
+  if (resolve(sourcePath).toLowerCase() === dbPath.toLowerCase()) {
+    throw new Error('请选择备份文件，不能恢复当前使用的数据库')
+  }
+  const autoBackupDir = join(dirname(dbPath), 'backups')
+  mkdirSync(autoBackupDir, { recursive: true })
+  const id = randomUUID()
+  const staged = join(dirname(dbPath), `restore-${id}.db`)
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const autoBackupPath = join(autoBackupDir, `auto-before-restore-${stamp}-${id}.db`)
+  restoring = true
+  try {
+    try {
+      await prepareRestore(sourcePath, staged)
+    } catch (cause) {
+      throw new Error('无法读取备份，请选择完整且兼容的 Kohaku 数据库文件', { cause })
+    }
+
+    // 关闭到重新打开之间不让其他 IPC 写入。保留被占用的 WAL，拒绝强行覆盖。
+    const sqlite = getSqlite()
+    if (sqlite.pragma('wal_checkpoint(TRUNCATE)', { simple: true }) !== 0) {
+      throw new Error('当前数据库被占用，请稍后重试')
+    }
+    closeDatabase()
+    try {
+      if (existsSync(dbPath + '-wal') || existsSync(dbPath + '-shm')) {
+        throw new Error('当前数据库仍被占用，请稍后重试')
+      }
+      copyFileSync(dbPath, autoBackupPath, constants.COPYFILE_EXCL)
+      renameSync(staged, dbPath)
+      try {
+        initDatabase()
+      } catch (err) {
+        copyFileSync(autoBackupPath, staged, constants.COPYFILE_EXCL)
+        renameSync(staged, dbPath)
+        throw err
+      }
+    } finally {
+      if (!sqliteInstance) initDatabase()
+    }
+    return { autoBackupPath }
+  } finally {
+    restoring = false
+    for (const suffix of ['', '-wal', '-shm', '-journal']) {
+      rmSync(staged + suffix, { force: true })
+    }
+  }
 }
 
 export function closeDatabase(): void {

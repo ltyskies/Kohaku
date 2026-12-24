@@ -108,6 +108,9 @@ export const animeWatchHistory = sqliteTable(
     lastChannel: text('last_channel'),
     positionSec: real('position_sec').notNull().default(0),
     durationSec: real('duration_sec').notNull().default(0),
+    watchedSec: real('watched_sec'),
+    watchedAt: integer('watched_at'),
+    completedAt: integer('completed_at'),
     syncedToBgm: integer('synced_to_bgm').notNull().default(0),
     updatedAt: integer('updated_at').notNull()
   },

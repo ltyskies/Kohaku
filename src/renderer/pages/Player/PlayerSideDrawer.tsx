@@ -25,6 +25,7 @@ import {
   X
 } from 'lucide-react'
 import type { DanmakuSettings } from '@renderer/stores/usePlayerStore'
+import { findEpisodeFile } from '@shared/utils/bt-files'
 import {
   doesBtItemMatchEpisode,
   getEpisodeSourceAvailability
@@ -384,9 +385,10 @@ export function PlayerSideDrawer({
                     const isSwitching = switchingPlaylistIndex === idx
                     const inPackMatch =
                       btStatus.active &&
+                      btStatus.sessionId === mediaTarget?.btSessionId &&
                       btVideoFiles.length > 1 &&
                       typeof item.episodeSort === 'number' &&
-                      btVideoFiles.some((f) => f.episodeGuess === item.episodeSort)
+                      Boolean(findEpisodeFile(btVideoFiles, item.episodeSort))
                     const availability = item.btAutoResolve
                       ? inPackMatch
                         ? 'preferred'

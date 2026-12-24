@@ -1,8 +1,8 @@
 import AdmZip from 'adm-zip'
 import { randomUUID } from 'crypto'
-import { existsSync, mkdirSync, statSync, unlinkSync } from 'fs'
+import { existsSync, lstatSync, mkdirSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
-import { join, resolve } from 'path'
+import { isAbsolute, join, relative, resolve, sep } from 'path'
 import { desc, eq } from 'drizzle-orm'
 import { getDb } from '@main/db/client'
 import { gameBackups } from '@main/db/schema'
@@ -103,6 +103,15 @@ export function createGameBackup(
   gameId: string,
   options: { note?: string; isAuto?: boolean } = {}
 ): GameBackup {
+  const backup = writeGameBackup(gameId, options)
+  pruneGameBackups(gameId, [backup.id])
+  return backup
+}
+
+function writeGameBackup(
+  gameId: string,
+  options: { note?: string; isAuto?: boolean }
+): GameBackup {
   const game = getGameById(gameId)
   if (!game) throw new Error('未找到对应的游戏记录')
   if (!game.saveDir?.trim()) {
@@ -116,17 +125,22 @@ export function createGameBackup(
 
   const gameBackupDir = join(getBackupRootDir(), gameId)
   mkdirSync(gameBackupDir, { recursive: true })
+  const rel = relative(realpathSync(check.resolvedPath), realpathSync(gameBackupDir))
+  if (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)) {
+    throw new Error('备份目录不能位于存档目录内，请在设置中更换备份目录')
+  }
 
   const now = new Date()
-  const fileName = `${formatTimestamp(now)}.zip`
-  const zipPath = join(gameBackupDir, fileName)
+  const id = randomUUID()
+  const stamp = formatTimestamp(now)
+  let zipPath = join(gameBackupDir, `${stamp}.zip`)
+  if (existsSync(zipPath)) zipPath = join(gameBackupDir, `${stamp}-${id}.zip`)
 
   const zip = new AdmZip()
   zip.addLocalFolder(check.resolvedPath)
-  zip.writeZip(zipPath)
+  writeFileSync(zipPath, zip.toBuffer(), { flag: 'wx' })
 
   const sizeBytes = statSync(zipPath).size
-  const id = randomUUID()
   const createdAt = now.getTime()
 
   const db = getDb()
@@ -142,26 +156,6 @@ export function createGameBackup(
     })
     .run()
 
-  // 超出保留上限时清理最旧的快照
-  const allBackups = db
-    .select()
-    .from(gameBackups)
-    .where(eq(gameBackups.gameId, gameId))
-    .orderBy(desc(gameBackups.createdAt))
-    .all()
-
-  if (allBackups.length > MAX_BACKUPS_PER_GAME) {
-    const stale = allBackups.slice(MAX_BACKUPS_PER_GAME)
-    for (const item of stale) {
-      try {
-        if (existsSync(item.zipPath)) unlinkSync(item.zipPath)
-      } catch {
-        // ignore file unlink failure
-      }
-      db.delete(gameBackups).where(eq(gameBackups.id, item.id)).run()
-    }
-  }
-
   return {
     id,
     gameId,
@@ -170,6 +164,37 @@ export function createGameBackup(
     note: options.note?.trim() || null,
     isAuto: Boolean(options.isAuto),
     createdAt
+  }
+}
+
+function removeBackup(row: Pick<GameBackup, 'id' | 'zipPath'>): void {
+  const db = getDb()
+  // 旧版同一毫秒的多条记录可能共用一个 ZIP。Windows 路径大小写和分隔符可能不同。
+  const shared = db.select({ id: gameBackups.id, zipPath: gameBackups.zipPath })
+    .from(gameBackups)
+    .all()
+    .some((other) => other.id !== row.id && relative(other.zipPath, row.zipPath) === '')
+  if (!shared && lstatSync(row.zipPath, { throwIfNoEntry: false })) {
+    unlinkSync(row.zipPath)
+  }
+  db.delete(gameBackups).where(eq(gameBackups.id, row.id)).run()
+}
+
+function pruneGameBackups(gameId: string, protectedIds: string[]): void {
+  const backups = listGameBackups(gameId)
+  let excess = backups.length - MAX_BACKUPS_PER_GAME
+  if (excess <= 0) return
+
+  for (let i = backups.length - 1; i >= 0; i--) {
+    const item = backups[i]
+    if (protectedIds.includes(item.id)) continue
+    try {
+      removeBackup(item)
+    } catch {
+      // 文件被占用时保留记录，避免继续淘汰较新的备份。
+      break
+    }
+    if (--excess === 0) break
   }
 }
 
@@ -196,19 +221,23 @@ export function restoreGameBackup(
     throw new Error(`存档快照文件已丢失：${backupRow.zipPath}`)
   }
 
+  const zip = new AdmZip(backupRow.zipPath)
+  if (!zip.test()) throw new Error('存档快照校验失败，已停止恢复')
+
   const check = resolveSaveDir(game.saveDir)
   if (!check.exists) {
     mkdirSync(check.resolvedPath, { recursive: true })
   }
 
   // 安全策略（强制）：恢复存档前先自动备份当前存档，防误操作丢档
-  const autoBackup = createGameBackup(gameId, {
+  const autoBackup = writeGameBackup(gameId, {
     note: '恢复存档前自动保护备份',
     isAuto: true
   })
 
-  const zip = new AdmZip(backupRow.zipPath)
   zip.extractAllTo(check.resolvedPath, true)
+  // 解压失败时保留全部快照，确保可从保护备份回退。
+  pruneGameBackups(gameId, [backupId, autoBackup.id])
 
   return {
     restoredBackupId: backupId,
@@ -223,15 +252,5 @@ export function deleteGameBackup(backupId: string): void {
     .from(gameBackups)
     .where(eq(gameBackups.id, backupId))
     .get()
-  if (!row) return
-
-  try {
-    if (existsSync(row.zipPath)) {
-      unlinkSync(row.zipPath)
-    }
-  } catch {
-    // ignore unlink failure
-  }
-
-  db.delete(gameBackups).where(eq(gameBackups.id, backupId)).run()
+  if (row) removeBackup(row)
 }

@@ -233,6 +233,7 @@ export interface AnimeWatchHistoryRecord {
   lastChannel: string | null
   positionSec: number
   durationSec: number
+  completed: boolean
   syncedToBgm: boolean
   updatedAt: number
 }

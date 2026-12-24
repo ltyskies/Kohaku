@@ -44,6 +44,7 @@ import {
   PlayerSideDrawer,
   type PlayerDrawerTab
 } from '@renderer/pages/Player/PlayerSideDrawer'
+import { findEpisodeFile } from '@shared/utils/bt-files'
 import { formatUserError } from '@shared/utils/error-message'
 import {
   isSameSubgroup,
@@ -120,9 +121,6 @@ function isEditableElement(target: EventTarget | null): boolean {
 export function PlayerPage() {
   const queryClient = useQueryClient()
   const pushToast = useAppStore((s) => s.pushToast)
-  const watchedThreshold = useAppStore((s) =>
-    Math.min(0.99, Math.max(0.5, s.general.autoSyncBangumiThreshold || 0.85))
-  )
   const danmakuConfig = useAppStore((s) => s.danmaku)
   const updateDanmaku = useAppStore((s) => s.updateDanmaku)
   const openSettingsTab = useAppStore((s) => s.openSettingsTab)
@@ -228,6 +226,15 @@ export function PlayerPage() {
   const [drawerTab, setDrawerTab] = useState<PlayerDrawerTab>('episodes')
   const [switchingPlaylistIndex, setSwitchingPlaylistIndex] = useState<number | null>(null)
   const [switchingSourceId, setSwitchingSourceId] = useState<string | null>(null)
+  // 切集和换源共享版本号，旧搜索结果也不能再启动 BT 会话。
+  const switchVersion = useRef(0)
+  const beginSwitch = useCallback(() => {
+    const version = ++switchVersion.current
+    const key = usePlayerStore.getState().playKey
+    setSwitchingPlaylistIndex(null)
+    setSwitchingSourceId(null)
+    return () => version === switchVersion.current && key === usePlayerStore.getState().playKey
+  }, [])
 
   // 弹幕状态
   const [danmakuItems, setDanmakuItems] = useState<DanmakuItem[]>([])
@@ -373,6 +380,8 @@ export function PlayerPage() {
       if (prev?.url) URL.revokeObjectURL(prev.url)
       return null
     })
+    setSwitchingPlaylistIndex(null)
+    setSwitchingSourceId(null)
     const curTarget = mediaTargetRef.current
     const curEpItem =
       curTarget?.playlist &&
@@ -432,7 +441,7 @@ export function PlayerPage() {
       lastSavedAtRef.current = now
 
       try {
-        await window.api.player.saveWatchProgress({
+        const { history } = await window.api.player.saveWatchProgress({
           bangumiSubjectId: target.bangumiSubjectId,
           episodeId: target.episodeId,
           episodeSort: target.episodeSort ?? null,
@@ -445,21 +454,19 @@ export function PlayerPage() {
         void queryClient.invalidateQueries({ queryKey: ['anime', 'history'] })
         void queryClient.invalidateQueries({ queryKey: ['dashboard', 'summary'] })
 
-        const completedNow =
-          dur > 30 && (pos / dur >= watchedThreshold || dur - pos <= 30)
-        if (completedNow) {
-          setMarkedWatched(true)
-        }
         const latest = mediaTargetRef.current
         if (
-          latest &&
-          latest.episodeId === target.episodeId &&
+          latest?.episodeId !== target.episodeId ||
+          latest.bangumiSubjectId !== target.bangumiSubjectId
+        ) return
+        if (history.completed) setMarkedWatched(true)
+        if (
           latest.playlist &&
           typeof latest.activePlaylistIndex === 'number' &&
           latest.activePlaylistIndex >= 0
         ) {
           const curItem = latest.playlist[latest.activePlaylistIndex]
-          if (curItem && completedNow && !curItem.watched) {
+          if (curItem && history.completed && !curItem.watched) {
             const nextList = latest.playlist.map((ep, i) =>
               i === latest.activePlaylistIndex
                 ? { ...ep, watched: true, savedPositionSec: pos, savedDurationSec: dur }
@@ -472,7 +479,7 @@ export function PlayerPage() {
         // 静默忽略单次写入错误
       }
     },
-    [queryClient, watchedThreshold, updateMediaTarget]
+    [queryClient, updateMediaTarget]
   )
 
   // 加载视频流
@@ -506,6 +513,7 @@ export function PlayerPage() {
       const isHls = target.isHls ?? /\.m3u8(\?|#|$)/i.test(target.url)
 
       const seekToStart = () => {
+        if (disposed || hasSeekedInitialRef.current) return
         let initialPos = 0
         if (
           typeof target.startPositionSec === 'number' &&
@@ -536,6 +544,8 @@ export function PlayerPage() {
         })
       }
 
+      // HLS 清单解析完时 video.duration 仍可能为空，等媒体元数据就绪再续播。
+      video.onloadedmetadata = seekToStart
       if (isHls && Hls.isSupported()) {
         const hls = new Hls({
           enableWorker: true,
@@ -545,9 +555,6 @@ export function PlayerPage() {
         hlsRef.current = hls
         hls.loadSource(target.url)
         hls.attachMedia(video)
-        hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          if (!disposed) seekToStart()
-        })
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (data.fatal && !disposed) {
             setIsBuffering(false)
@@ -557,9 +564,6 @@ export function PlayerPage() {
       } else {
         video.src = target.url
         video.load()
-        video.onloadedmetadata = () => {
-          if (!disposed) seekToStart()
-        }
         video.onerror = () => {
           if (!disposed) {
             setIsBuffering(false)
@@ -719,6 +723,7 @@ export function PlayerPage() {
       if (!mediaTarget || index < 0 || index >= playlist.length) return
       if (index === activePlaylistIndex) return
       const item: PlayerPlaylistItem = playlist[index]
+      const current = beginSwitch()
       setSwitchingPlaylistIndex(index)
       void persistProgress(true)
 
@@ -749,10 +754,11 @@ export function PlayerPage() {
         // 情况 A：同种子包内的多集文件
         if (typeof item.btFileIndex === 'number') {
           const res = await window.api.anime.selectBtStreamFile(item.btFileIndex)
+          if (!current()) return
           openInPlayer({
             ...mediaTarget,
             episodeTitle: item.episodeTitle || res.fileName,
-            episodeId: item.episodeId ?? mediaTarget.episodeId,
+            episodeId: item.episodeId,
             episodeSort: item.episodeSort ?? undefined,
             url: res.streamUrl,
             btFileName: res.fileName,
@@ -766,9 +772,7 @@ export function PlayerPage() {
 
         // 情况 B：已知直链 / 本地视频
         if (item.url) {
-          if (btStatus.active) {
-            void window.api.anime.stopBtStream(false).catch(() => {})
-          }
+          void window.api.anime.stopBtStream(false).catch(() => {})
           openInPlayer({
             ...mediaTarget,
             title: item.title || mediaTarget.title,
@@ -801,9 +805,8 @@ export function PlayerPage() {
             item.sourceId,
             item.sourcePageUrl
           )
-          if (btStatus.active) {
-            void window.api.anime.stopBtStream(false).catch(() => {})
-          }
+          if (!current()) return
+          void window.api.anime.stopBtStream(false).catch(() => {})
           openInPlayer({
             ...mediaTarget,
             title: item.title || mediaTarget.title,
@@ -833,12 +836,13 @@ export function PlayerPage() {
           const epLabel = item.episodeTitle || (targetSort !== null ? `第 ${targetSort} 集` : item.title)
 
           // 优先 1：如果当前已经打开的是合集包且里面正好包含目标集，直接秒切内部文件
-          if (btStatus.active && targetSort !== null) {
+          if (btStatus.active && btStatus.sessionId === mediaTarget.btSessionId && targetSort !== null) {
             const btVideoFiles = btStatus.files.filter((f) => f.isVideo)
             if (btVideoFiles.length > 1) {
-              const inPackFile = btVideoFiles.find((f) => f.episodeGuess === targetSort)
+              const inPackFile = findEpisodeFile(btVideoFiles, targetSort)
               if (inPackFile) {
                 const res = await window.api.anime.selectBtStreamFile(inPackFile.index)
+                if (!current()) return
                 openInPlayer({
                   ...mediaTarget,
                   episodeTitle: epLabel,
@@ -891,6 +895,7 @@ export function PlayerPage() {
                 altKeyword: searchAltKw,
                 episodeSort: targetSort
               })
+              if (!current()) return
               if (searchRes.items.length > 0) {
                 mergedCache = mergeBtResourceItems(mergedCache, searchRes.items)
                 updateMediaTarget({
@@ -929,6 +934,7 @@ export function PlayerPage() {
             preferredEpisodeSort: targetSort ?? picked.episodeSort ?? null
           })
 
+          if (!current()) return
           const usedChannel = picked.subgroup ?? picked.sourceName
           const switchedSubgroup =
             Boolean(prefs.subgroup) && !isSameSubgroup(picked.subgroup, prefs.subgroup)
@@ -968,17 +974,19 @@ export function PlayerPage() {
           }
         }
       } catch (err) {
+        if (!current()) return
         pushToast(
           formatUserError(err, '切换剧集失败，请稍后重试', '切换剧集失败'),
           'error'
         )
       } finally {
-        setSwitchingPlaylistIndex(null)
+        if (current()) setSwitchingPlaylistIndex(null)
       }
     },
     [
       mediaTarget,
       playlist,
+      beginSwitch,
       activePlaylistIndex,
       persistProgress,
       openInPlayer,
@@ -986,6 +994,7 @@ export function PlayerPage() {
       showOsd,
       btStatus.active,
       btStatus.files,
+      btStatus.sessionId,
       drawerOpen,
       pushToast
     ]
@@ -1000,9 +1009,13 @@ export function PlayerPage() {
         return
       }
       const resumePos = videoRef.current?.currentTime || 0
+      const current = beginSwitch()
       setSwitchingSourceId(item.id)
       try {
-        const existingPlaylist = mediaTarget?.playlist
+        // 原始种子内的文件索引只对当前引擎有效，换源后重新生成。
+        const existingPlaylist = mediaTarget?.playlist?.some((ep) => ep.btFileIndex != null)
+          ? undefined
+          : mediaTarget?.playlist
         const matchedPlaylistIdx =
           existingPlaylist &&
           existingPlaylist.length > 0 &&
@@ -1028,6 +1041,7 @@ export function PlayerPage() {
           preferredEpisodeSort: targetEpSort
         })
 
+        if (!current()) return
         const videoFiles = res.files.filter((f) => f.isVideo)
         const btPlaylist: PlayerPlaylistItem[] | undefined =
           existingPlaylist && existingPlaylist.length > 0
@@ -1105,15 +1119,16 @@ export function PlayerPage() {
           'success'
         )
       } catch (err) {
+        if (!current()) return
         pushToast(
           formatUserError(err, '切换片源失败，请尝试其他片源', '切换片源失败'),
           'error'
         )
       } finally {
-        setSwitchingSourceId(null)
+        if (current()) setSwitchingSourceId(null)
       }
     },
-    [mediaTarget, openInPlayer, pushToast]
+    [mediaTarget, beginSwitch, openInPlayer, pushToast]
   )
 
   // 播放/暂停
@@ -1294,6 +1309,7 @@ export function PlayerPage() {
     try {
       const picked = await window.api.player.pickLocalVideo()
       if (!picked) return
+      beginSwitch()
       if (btStatus.active) {
         setBtStatus((prev) => ({
           ...prev,
@@ -1303,14 +1319,14 @@ export function PlayerPage() {
           uploadSpeedBytesPerSec: 0,
           peers: 0
         }))
-        void window.api.anime.stopBtStream(false).catch(() => {})
       }
+      void window.api.anime.stopBtStream(false).catch(() => {})
       const cleanTitle = picked.fileName.replace(/\.[^.]+$/, '') || '本地视频'
       openInPlayer({
         title: cleanTitle,
         url: picked.playUrl,
         localFilePath: picked.filePath,
-        isHls: false
+        isHls: /\.m3u8$/i.test(picked.fileName)
       })
     } catch (err) {
       pushToast(formatUserError(err, '打开本地视频失败，请重试'), 'error')
@@ -1323,12 +1339,14 @@ export function PlayerPage() {
     referer: string
   }) => {
     const url = input.url.trim()
+    const current = beginSwitch()
     if (/^magnet:\?/i.test(url) || /\.torrent(\?|#|$)/i.test(url)) {
       try {
         const res = await window.api.anime.startBtStream({
           magnetOrTorrentUrl: url,
           title: input.title.trim() || '在线视频'
         })
+        if (!current()) return
         openInPlayer({
           title: input.title.trim() || res.fileName,
           episodeTitle: res.fileName,
@@ -1341,6 +1359,7 @@ export function PlayerPage() {
         })
         pushToast(`已开始缓冲：${res.fileName}`, 'success')
       } catch (err) {
+        if (!current()) return
         pushToast(formatUserError(err, '解析视频链接失败，请检查链接是否有效'), 'error')
       }
       return
@@ -1359,8 +1378,8 @@ export function PlayerPage() {
         uploadSpeedBytesPerSec: 0,
         peers: 0
       }))
-      void window.api.anime.stopBtStream(false).catch(() => {})
     }
+    void window.api.anime.stopBtStream(false).catch(() => {})
     openInPlayer({
       title: input.title.trim() || '在线视频',
       url,
@@ -1369,9 +1388,11 @@ export function PlayerPage() {
     })
   }
 
-  const handleCloseVideo = useCallback(async () => {
+  const handleCloseVideo = useCallback(async (removeCache = false) => {
+    const current = beginSwitch()
     if (document.fullscreenElement) {
       await document.exitFullscreen().catch(() => {})
+      if (!current()) return
     }
     const video = videoRef.current
     const closingTarget = mediaTargetRef.current
@@ -1398,7 +1419,7 @@ export function PlayerPage() {
         target: closingTarget
       })
     }
-    const wasBt = Boolean(mediaTarget?.btSessionId)
+    if (!current()) return
     setStreamError(null)
     setStreamReady(false)
     setDanmakuItems([])
@@ -1407,7 +1428,7 @@ export function PlayerPage() {
     closePlayer()
     void window.api.player.clearStreamHeaders()
 
-    if (wasBt || btStatus.active) {
+    if (btStatus.active) {
       setBtStatus((prev) => ({
         ...prev,
         active: false,
@@ -1416,45 +1437,43 @@ export function PlayerPage() {
         uploadSpeedBytesPerSec: 0,
         peers: 0
       }))
-      try {
-        await window.api.anime.stopBtStream(false)
-      } catch {
-        // 忽略后台已停止
-      }
     }
-  }, [persistProgress, mediaTarget?.btSessionId, closePlayer, btStatus.active])
+    // HTTP 种子仍在请求时还没有 active 会话，也要取消。
+    try {
+      await window.api.anime.stopBtStream(removeCache)
+      if (removeCache) pushToast('已停止并清理视频缓存', 'info')
+    } catch (err) {
+      pushToast(formatUserError(err, '停止播放失败，请稍后重试'), 'error')
+    }
+  }, [beginSwitch, persistProgress, closePlayer, btStatus.active, pushToast])
 
   const handleSelectBtFile = async (fileIndex: number) => {
     if (!mediaTarget) return
+    const current = beginSwitch()
     try {
       const res = await window.api.anime.selectBtStreamFile(fileIndex)
+      if (!current()) return
       openInPlayer({
         ...mediaTarget,
         episodeTitle: res.fileName,
+        episodeSort: res.files[fileIndex]?.episodeGuess ?? undefined,
+        episodeId: undefined,
         url: res.streamUrl,
         btFileName: res.fileName,
         startPositionSec: 0
       })
       pushToast(`已切换视频：${res.fileName}`, 'success')
     } catch (err) {
+      if (!current()) return
       pushToast(formatUserError(err, '切换视频失败，请稍后重试'), 'error')
     }
   }
 
   const handleStopBtStream = async (removeCache: boolean) => {
     if (mediaTarget?.btSessionId) {
-      const video = videoRef.current
-      if (video) {
-        video.onerror = null
-        video.onloadedmetadata = null
-        video.pause()
-        video.removeAttribute('src')
-        video.load()
-      }
-      setStreamError(null)
-      setStreamReady(false)
-      closePlayer()
+      return handleCloseVideo(removeCache)
     }
+    beginSwitch()
     setBtStatus((prev) => ({
       ...prev,
       active: false,

@@ -2,10 +2,9 @@ import { randomUUID } from 'crypto'
 import type { BrowserWindow } from 'electron'
 import { existsSync, mkdirSync } from 'fs'
 import path from 'path'
-import torrentStream, {
-  type TorrentStreamEngine,
-  type TorrentStreamFile
-} from 'torrent-stream'
+import torrentStream, { type TorrentStreamEngine } from 'torrent-stream'
+import { waitForMetadata } from './bt-metadata'
+import { describeBtFile, pickVideoIndices } from '@shared/utils/bt-files'
 import { fetchBuffer } from '@main/services/api/http'
 import { resolveInstallSubdir } from '@main/services/paths'
 import { getSettingsBundle } from '@main/services/settings'
@@ -16,9 +15,7 @@ import type {
   BtDownloadTask,
   BtDownloadTaskState
 } from '@shared/types'
-import { parseEpisodeGuess } from './bt-sources'
 
-const VIDEO_EXTS = new Set(['.mp4', '.mkv', '.webm', '.mov', '.m4v', '.avi', '.ts', '.flv'])
 const EXTRA_TRACKERS = [
   'udp://tracker.opentrackr.org:1337/announce',
   'udp://open.stealth.si:80/announce',
@@ -56,9 +53,10 @@ interface InternalDownloadTask {
   updatedAt: number
   // 运行态句柄
   engine: TorrentStreamEngine | null
-  metadataTimer: ReturnType<typeof setTimeout> | null
+  attempt: AbortController | null
   selectedPieces: number[]
-  finishing: boolean
+  pendingWrites: number
+  closing: Promise<boolean> | null
 }
 
 const tasks: InternalDownloadTask[] = []
@@ -131,105 +129,58 @@ function formatEpisodeRangeLabel(sorts: number[], fallback: string): string {
   return `第 ${unique.slice(0, 3).join('、')} 等 ${unique.length} 集`
 }
 
-function isVideoFile(fileName: string): boolean {
-  return VIDEO_EXTS.has(path.extname(fileName).toLowerCase())
-}
-
-function pickTargetFileIndices(
-  files: TorrentStreamFile[],
-  targetEpisodeSorts: number[]
-): number[] {
-  if (files.length === 0) return []
-
-  const indexed = files.map((f, index) => {
-    const video = isVideoFile(f.name)
-    const episodeGuess = video ? parseEpisodeGuess(f.name).episodeSort : null
-    return { index, file: f, isVideo: video, episodeGuess }
-  })
-
-  const videoFiles = indexed.filter((f) => f.isVideo)
-  if (videoFiles.length === 0) {
-    let maxIdx = 0
-    for (let i = 1; i < files.length; i++) {
-      if (files[i].length > files[maxIdx].length) maxIdx = i
-    }
-    return [maxIdx]
-  }
-
-  const mainVideos = videoFiles.filter(
-    (f) => !/\b(ncop|nced|pv|cm|sample|menu|creditless)\b/i.test(f.file.name)
-  )
-  const pool = mainVideos.length > 0 ? mainVideos : videoFiles
-
-  if (targetEpisodeSorts.length > 0) {
-    const picked = new Set<number>()
-    for (const sort of targetEpisodeSorts) {
-      const matches = pool.filter((f) => f.episodeGuess === sort)
-      if (matches.length > 0) {
-        matches.sort((a, b) => {
-          const aMp4 = path.extname(a.file.name).toLowerCase() === '.mp4' ? 1 : 0
-          const bMp4 = path.extname(b.file.name).toLowerCase() === '.mp4' ? 1 : 0
-          if (aMp4 !== bMp4) return bMp4 - aMp4
-          return b.file.length - a.file.length
-        })
-        picked.add(matches[0].index)
-      }
-    }
-    if (picked.size > 0) {
-      return Array.from(picked).sort((a, b) => a - b)
-    }
-  }
-
-  // 单集种子但文件名未匹配出集数时，选最大的视频文件
-  if (pool.length === 1 || targetEpisodeSorts.length <= 1) {
-    const sorted = [...pool].sort((a, b) => {
-      const aMp4 = path.extname(a.file.name).toLowerCase() === '.mp4' ? 1 : 0
-      const bMp4 = path.extname(b.file.name).toLowerCase() === '.mp4' ? 1 : 0
-      if (
-        aMp4 !== bMp4 &&
-        Math.abs(a.file.length - b.file.length) <
-          Math.max(a.file.length, b.file.length) * 0.4
-      ) {
-        return bMp4 - aMp4
-      }
-      return b.file.length - a.file.length
-    })
-    return [sorted[0].index]
-  }
-
-  // 合集未识别到单集编号时，选中全部正片视频
-  return pool.map((f) => f.index)
-}
-
-function updateTaskMetricsFromEngine(task: InternalDownloadTask): {
-  allVerified: boolean
-} {
+function refreshDownload(task: InternalDownloadTask): void {
   const engine = task.engine
-  if (!engine) return { allVerified: false }
+  if (task.state !== 'downloading' || !engine?.bitfield || task.closing) return
 
   const dlSpeed =
     typeof engine.swarm?.downloadSpeed === 'function' ? engine.swarm.downloadSpeed() : 0
   task.downloadSpeedBytesPerSec = Math.max(0, Math.round(dlSpeed))
   task.peers = engine.swarm?.wires?.length ?? 0
 
-  if (task.selectedPieces.length > 0 && engine.bitfield) {
-    let verifiedCount = 0
-    for (const p of task.selectedPieces) {
-      if (engine.bitfield.get(p)) verifiedCount += 1
-    }
-    const ratio = verifiedCount / task.selectedPieces.length
-    task.progress = Math.max(0, Math.min(1, ratio))
-    task.downloadedBytes =
-      task.totalBytes > 0 ? Math.round(task.totalBytes * task.progress) : 0
-    task.updatedAt = Date.now()
-    return { allVerified: verifiedCount >= task.selectedPieces.length }
+  let verified = 0
+  for (const piece of task.selectedPieces) {
+    if (engine.bitfield.get(piece)) verified++
+  }
+  if (verified === task.selectedPieces.length && task.pendingWrites === 0) {
+    void completeTask(task)
+    return
   }
 
-  const downloaded = engine.swarm?.downloaded ?? 0
-  task.downloadedBytes = task.totalBytes > 0 ? Math.min(task.totalBytes, downloaded) : downloaded
-  task.progress = task.totalBytes > 0 ? Math.min(1, task.downloadedBytes / task.totalBytes) : 0
+  task.progress = Math.max(0, verified - task.pendingWrites) / task.selectedPieces.length
+  task.downloadedBytes = Math.round(task.totalBytes * task.progress)
   task.updatedAt = Date.now()
-  return { allVerified: false }
+}
+
+// torrent-stream 1.2.1 在 store.put 前更新 bitfield 并发出 verify。
+// 选文件前接管本引擎的写入回调，只有所有写入成功后才允许关闭存储。
+function trackPieceWrites(task: InternalDownloadTask, engine: TorrentStreamEngine): void {
+  const store = engine.store
+  if (!store || !engine.bitfield) throw new Error('下载存储初始化失败')
+  const put = store.put.bind(store)
+  store.put = (index, data, callback) => {
+    if (task.engine !== engine) {
+      callback?.(new Error('下载任务已停止'))
+      return
+    }
+    task.pendingWrites++
+    const onWritten = (err?: Error | null) => {
+      if (task.engine === engine && task.state === 'downloading') {
+        task.pendingWrites--
+        if (err) {
+          void failTask(task, new Error('下载文件写入失败，请检查磁盘空间和目录权限'))
+        } else if (task.pendingWrites === 0) {
+          refreshDownload(task)
+        }
+      }
+      callback?.(err)
+    }
+    try {
+      put(index, data, onWritten)
+    } catch (err) {
+      onWritten(err instanceof Error ? err : new Error(String(err)))
+    }
+  }
 }
 
 function toPublicTask(task: InternalDownloadTask): BtDownloadTask {
@@ -278,14 +229,7 @@ function syncStatusTimer(): void {
   if (hasActiveTasks()) {
     if (!statusTimer) {
       statusTimer = setInterval(() => {
-        for (const t of tasks) {
-          if (t.state === 'downloading' && t.engine && !t.finishing) {
-            const { allVerified } = updateTaskMetricsFromEngine(t)
-            if (allVerified) {
-              void completeTask(t)
-            }
-          }
-        }
+        for (const t of tasks) refreshDownload(t)
         broadcastDownloads()
       }, 1000)
     }
@@ -295,42 +239,45 @@ function syncStatusTimer(): void {
   }
 }
 
-async function destroyTaskEngine(task: InternalDownloadTask): Promise<void> {
-  if (task.metadataTimer) {
-    clearTimeout(task.metadataTimer)
-    task.metadataTimer = null
-  }
+function destroyTaskEngine(task: InternalDownloadTask): Promise<boolean> {
+  task.attempt?.abort()
+  task.attempt = null
   const engine = task.engine
   task.engine = null
-  if (!engine) return
+  if (!engine) return task.closing ?? Promise.resolve(true)
 
-  await new Promise<void>((resolve) => {
+  task.closing = new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), 5000)
+    const closed = (err?: Error | null) => {
+      clearTimeout(timer)
+      resolve(!err)
+    }
     try {
-      engine.removeAllListeners()
-      engine.destroy(() => resolve())
-      setTimeout(resolve, 1500)
+      engine.destroy(closed)
     } catch {
-      resolve()
+      clearTimeout(timer)
+      resolve(false)
     }
   })
+  return task.closing
 }
 
 async function completeTask(task: InternalDownloadTask): Promise<void> {
-  if (task.finishing || task.state === 'completed' || task.state === 'cancelled') return
-  task.finishing = true
-  task.progress = 1
-  if (task.totalBytes > 0) {
-    task.downloadedBytes = task.totalBytes
+  const closing = destroyTaskEngine(task)
+  const closed = await closing
+  if (task.closing !== closing || task.state !== 'downloading') return
+  task.closing = null
+  if (!closed) {
+    await failTask(task, new Error('下载文件关闭失败，请检查磁盘后重试'))
+    return
   }
+  task.progress = 1
+  task.downloadedBytes = task.totalBytes
   task.downloadSpeedBytesPerSec = 0
   task.peers = 0
   task.state = 'completed'
   task.error = undefined
   task.updatedAt = Date.now()
-  broadcastDownloads()
-
-  await destroyTaskEngine(task)
-  task.finishing = false
   syncStatusTimer()
   broadcastDownloads()
   pumpQueue()
@@ -343,14 +290,27 @@ async function failTask(task: InternalDownloadTask, err: unknown): Promise<void>
   task.peers = 0
   task.error = formatUserError(err, '下载失败，请检查网络或尝试更换片源')
   task.updatedAt = Date.now()
-  await destroyTaskEngine(task)
+  await stopTask(task)
+}
+
+async function stopTask(task: InternalDownloadTask): Promise<void> {
+  const closing = destroyTaskEngine(task)
+  const closed = await closing
+  if (task.closing === closing) {
+    task.closing = null
+    if (!closed && task.state === 'queued') {
+      task.state = 'failed'
+      task.error = '上次下载的文件关闭失败，请检查磁盘后重试'
+    }
+  }
   syncStatusTimer()
   broadcastDownloads()
   pumpQueue()
 }
 
 async function resolveTorrentPayload(
-  task: InternalDownloadTask
+  task: InternalDownloadTask,
+  signal: AbortSignal
 ): Promise<string | Buffer> {
   const torrentUrl = task.torrentUrl?.trim() || ''
   const magnetUrl = task.magnetUrl?.trim() || ''
@@ -358,6 +318,7 @@ async function resolveTorrentPayload(
   if (torrentUrl && /^https?:\/\//i.test(torrentUrl)) {
     try {
       const { buffer } = await fetchBuffer(torrentUrl, {
+        signal,
         timeoutMs: 15000,
         headers: {
           'User-Agent':
@@ -377,12 +338,10 @@ async function resolveTorrentPayload(
   throw new Error('缺少可用的种子或磁力链接')
 }
 
-function isTaskCancelled(task: InternalDownloadTask): boolean {
-  return task.state === 'cancelled' || !tasks.includes(task)
-}
-
 async function startTask(task: InternalDownloadTask): Promise<void> {
   if (task.state !== 'queued') return
+  const attempt = new AbortController()
+  task.attempt = attempt
   task.state = 'fetching_metadata'
   task.error = undefined
   task.downloadSpeedBytesPerSec = 0
@@ -393,13 +352,8 @@ async function startTask(task: InternalDownloadTask): Promise<void> {
 
   try {
     mkdirSync(task.saveDir, { recursive: true })
-    const payload = await resolveTorrentPayload(task)
-
-    // 如果在拉取种子期间被取消或删除
-    if (isTaskCancelled(task) || task.state !== 'fetching_metadata') {
-      pumpQueue()
-      return
-    }
+    const payload = await resolveTorrentPayload(task, attempt.signal)
+    if (task.attempt !== attempt) return
 
     const engine = torrentStream(payload, {
       path: task.saveDir,
@@ -412,49 +366,11 @@ async function startTask(task: InternalDownloadTask): Promise<void> {
     })
     task.engine = engine
 
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        reject(new Error('获取种子信息超时，可能当前无人做种或网络受限'))
-      }, METADATA_TIMEOUT_MS)
-      task.metadataTimer = timer
+    await waitForMetadata(engine, attempt.signal, METADATA_TIMEOUT_MS)
+    if (task.attempt !== attempt || task.engine !== engine) return
 
-      const onReady = () => {
-        clearTimeout(timer)
-        task.metadataTimer = null
-        engine.off('error', onError)
-        resolve()
-      }
-
-      const onError = (err: Error) => {
-        clearTimeout(timer)
-        task.metadataTimer = null
-        engine.off('ready', onReady)
-        reject(err)
-      }
-
-      engine.once('ready', onReady)
-      engine.once('error', onError)
-    })
-
-    if (isTaskCancelled(task) || task.state !== 'fetching_metadata') {
-      await destroyTaskEngine(task)
-      pumpQueue()
-      return
-    }
-
-    const selectedIndices = pickTargetFileIndices(engine.files, task.episodeSorts)
-    if (selectedIndices.length === 0) {
-      throw new Error('种子内未找到可下载的视频文件')
-    }
-
-    const selectedSet = new Set(selectedIndices)
-    engine.files.forEach((f, idx) => {
-      if (selectedSet.has(idx)) {
-        f.select()
-      } else {
-        f.deselect()
-      }
-    })
+    const selectedIndices = pickVideoIndices(engine.files.map(describeBtFile), task.episodeSorts)
+    trackPieceWrites(task, engine)
 
     task.fileNames = selectedIndices.map((idx) => engine.files[idx].name)
     task.totalBytes = selectedIndices.reduce(
@@ -475,44 +391,22 @@ async function startTask(task: InternalDownloadTask): Promise<void> {
         }
       }
     }
+    if (!pieceSet.size) throw new Error('未找到有效的下载分块')
     task.selectedPieces = Array.from(pieceSet)
     task.state = 'downloading'
     task.updatedAt = Date.now()
 
-    const initialCheck = updateTaskMetricsFromEngine(task)
-    if (initialCheck.allVerified && task.selectedPieces.length > 0) {
-      await completeTask(task)
-      return
-    }
-
     engine.on('error', (err: Error) => {
-      void failTask(task, err)
+      if (task.engine === engine) void failTask(task, err)
     })
 
-    engine.on('verify', () => {
-      if (task.state !== 'downloading' || task.finishing) return
-      const { allVerified } = updateTaskMetricsFromEngine(task)
-      if (allVerified && task.selectedPieces.length > 0) {
-        void completeTask(task)
-      }
-    })
-
-    engine.on('idle', () => {
-      if (task.state !== 'downloading' || task.finishing) return
-      const { allVerified } = updateTaskMetricsFromEngine(task)
-      if (allVerified || task.selectedPieces.length === 0) {
-        void completeTask(task)
-      }
-    })
+    for (const idx of selectedIndices) engine.files[idx].select()
+    // 断点续传时，已在磁盘通过校验的分块不会再次触发 put。
+    refreshDownload(task)
 
     broadcastDownloads()
   } catch (err) {
-    if (isTaskCancelled(task)) {
-      await destroyTaskEngine(task)
-      pumpQueue()
-      return
-    }
-    await failTask(task, err)
+    if (task.attempt === attempt) await failTask(task, err)
   }
 }
 
@@ -529,7 +423,8 @@ function pumpQueue(): void {
 
   for (const task of tasks) {
     if (slots <= 0) break
-    if (task.state === 'queued') {
+    // 立即重试时先等待旧引擎释放文件，避免两个引擎同时写入。
+    if (task.state === 'queued' && !task.closing) {
       slots -= 1
       void startTask(task)
     }
@@ -609,9 +504,10 @@ export function enqueueBtDownloads(items: BtDownloadEnqueueItem[]): BtDownloadTa
       createdAt: now,
       updatedAt: now,
       engine: null,
-      metadataTimer: null,
+      attempt: null,
       selectedPieces: [],
-      finishing: false
+      pendingWrites: 0,
+      closing: null
     }
     tasks.push(task)
   }
@@ -633,10 +529,7 @@ export async function cancelBtDownload(taskId: string): Promise<void> {
   task.downloadSpeedBytesPerSec = 0
   task.peers = 0
   task.updatedAt = Date.now()
-  await destroyTaskEngine(task)
-  syncStatusTimer()
-  broadcastDownloads()
-  pumpQueue()
+  await stopTask(task)
 }
 
 export function retryBtDownload(taskId: string): void {
@@ -649,7 +542,10 @@ export function retryBtDownload(taskId: string): void {
   task.downloadedBytes = 0
   task.downloadSpeedBytesPerSec = 0
   task.peers = 0
+  task.fileNames = []
+  task.totalBytes = 0
   task.selectedPieces = []
+  task.pendingWrites = 0
   task.updatedAt = Date.now()
   broadcastDownloads()
   pumpQueue()
@@ -658,13 +554,9 @@ export function retryBtDownload(taskId: string): void {
 export async function removeBtDownload(taskId: string): Promise<void> {
   const idx = tasks.findIndex((t) => t.id === taskId)
   if (idx < 0) return
-  const task = tasks[idx]
+  const [task] = tasks.splice(idx, 1)
   task.state = 'cancelled'
   await destroyTaskEngine(task)
-  const latestIdx = tasks.findIndex((t) => t.id === taskId)
-  if (latestIdx >= 0) {
-    tasks.splice(latestIdx, 1)
-  }
   syncStatusTimer()
   broadcastDownloads()
   pumpQueue()
@@ -687,18 +579,9 @@ export function shutdownBtDownloader(): void {
     statusTimer = null
   }
   for (const task of tasks) {
-    if (task.metadataTimer) {
-      clearTimeout(task.metadataTimer)
-      task.metadataTimer = null
-    }
-    if (task.engine) {
-      try {
-        task.engine.removeAllListeners()
-        task.engine.destroy()
-      } catch {
-        // ignore
-      }
-      task.engine = null
+    if (task.state === 'queued' || task.attempt || task.closing) {
+      task.state = 'cancelled'
+      void destroyTaskEngine(task)
     }
   }
 }

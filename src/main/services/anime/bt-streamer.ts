@@ -1,6 +1,16 @@
 import { randomUUID } from 'crypto'
 import type { BrowserWindow } from 'electron'
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmdirSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync
+} from 'fs'
 import http, { type IncomingMessage, type ServerResponse } from 'http'
 import path from 'path'
 import torrentStream, {
@@ -20,9 +30,9 @@ import type {
   BtStreamState,
   BtStreamStatus
 } from '@shared/types'
-import { parseEpisodeGuess } from './bt-sources'
+import { waitForMetadata } from './bt-metadata'
+import { describeBtFile, pickVideoIndices } from '@shared/utils/bt-files'
 
-const VIDEO_EXTS = new Set(['.mp4', '.mkv', '.webm', '.mov', '.m4v', '.avi', '.ts', '.flv'])
 const EXTRA_TRACKERS = [
   'udp://tracker.opentrackr.org:1337/announce',
   'udp://open.stealth.si:80/announce',
@@ -49,6 +59,8 @@ interface ActiveBtSession {
 
 let httpServer: http.Server | null = null
 let httpPort = 0
+let serverStarting: Promise<number> | null = null
+let streamRequest: AbortController | null = null
 let activeSession: ActiveBtSession | null = null
 let statusTimer: ReturnType<typeof setInterval> | null = null
 let mainWindowGetter: (() => BrowserWindow | null) | null = null
@@ -80,130 +92,121 @@ export function getBtCacheRoot(): string {
   return resolveInstallSubdir('bt-cache')
 }
 
-function measureEntry(targetPath: string): { bytes: number; latestMtimeMs: number } {
+const CACHE_NAMESPACE = 'kohaku-streams'
+const CACHE_MARKER = '.kohaku-session'
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{3}$/
+
+function createSessionCache(sessionId: string): string {
+  const root = path.join(getBtCacheRoot(), CACHE_NAMESPACE)
+  mkdirSync(root, { recursive: true })
+  if (!lstatSync(root).isDirectory()) throw new Error('视频缓存子目录无效，请更换路径')
+  const dir = path.join(root, sessionId)
+  // 禁止复用同名目录。标记与种子内容分开存放。
+  mkdirSync(dir)
+  writeFileSync(path.join(dir, CACHE_MARKER), sessionId, { flag: 'wx' })
+  const data = path.join(dir, 'data')
+  mkdirSync(data)
+  return data
+}
+
+function isOwnedSession(dir: string): boolean {
+  const id = path.basename(dir)
+  const root = path.dirname(dir)
+  if (path.basename(root) !== CACHE_NAMESPACE || !SESSION_ID.test(id)) return false
   try {
-    const st = statSync(targetPath)
-    if (!st.isDirectory()) {
-      return { bytes: st.size, latestMtimeMs: st.mtimeMs }
-    }
-    let bytes = 0
-    let latestMtimeMs = st.mtimeMs
-    const children = readdirSync(targetPath)
-    for (const child of children) {
-      const sub = measureEntry(path.join(targetPath, child))
-      bytes += sub.bytes
-      if (sub.latestMtimeMs > latestMtimeMs) {
-        latestMtimeMs = sub.latestMtimeMs
+    if (!lstatSync(root).isDirectory() || !lstatSync(dir).isDirectory()) return false
+    if (!lstatSync(path.join(dir, 'data')).isDirectory()) return false
+    const marker = path.join(dir, CACHE_MARKER)
+    const stat = lstatSync(marker)
+    return stat.isFile() && stat.size === id.length && readFileSync(marker, 'utf8') === id
+  } catch {
+    return false
+  }
+}
+
+function removeSessionCache(dir: string): boolean {
+  if (!isOwnedSession(dir)) return false
+  try {
+    // 仅递归删除种子数据。删除被占用的文件失败时保留标记，供下次重试。
+    rmSync(path.join(dir, 'data'), { recursive: true, force: true })
+    unlinkSync(path.join(dir, CACHE_MARKER))
+    rmdirSync(dir)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function measureEntry(targetPath: string): { bytes: number; latestMtimeMs: number } {
+  const st = lstatSync(targetPath)
+  if (st.isSymbolicLink()) return { bytes: 0, latestMtimeMs: st.mtimeMs }
+  if (!st.isDirectory()) return { bytes: st.size, latestMtimeMs: st.mtimeMs }
+
+  let bytes = 0
+  let latestMtimeMs = st.mtimeMs
+  for (const child of readdirSync(targetPath)) {
+    const sub = measureEntry(path.join(targetPath, child))
+    bytes += sub.bytes
+    latestMtimeMs = Math.max(latestMtimeMs, sub.latestMtimeMs)
+  }
+  return { bytes, latestMtimeMs }
+}
+
+function listSessionCaches(cacheRoot: string) {
+  const root = path.join(cacheRoot, CACHE_NAMESPACE)
+  const entries: Array<{ dir: string; bytes: number; latestMtimeMs: number }> = []
+  let readable = true
+  try {
+    const stat = lstatSync(root, { throwIfNoEntry: false })
+    if (!stat) return { entries, readable }
+    if (!stat.isDirectory()) return { entries, readable: false }
+    for (const name of readdirSync(root)) {
+      const dir = path.join(root, name)
+      if (!isOwnedSession(dir)) continue
+      try {
+        entries.push({ dir, ...measureEntry(path.join(dir, 'data')) })
+      } catch {
+        // 目录不可读时不参与自动淘汰。
+        readable = false
       }
     }
-    return { bytes, latestMtimeMs }
   } catch {
-    return { bytes: 0, latestMtimeMs: 0 }
+    readable = false
   }
+  return { entries, readable }
 }
 
 export function getBtCacheStats(): BtCacheStats {
   const cacheRoot = getBtCacheRoot()
-  if (!existsSync(cacheRoot)) {
-    return { cacheRoot, totalBytes: 0, entryCount: 0 }
-  }
-
-  let totalBytes = 0
-  let entryCount = 0
-  try {
-    const names = readdirSync(cacheRoot)
-    for (const name of names) {
-      const fullPath = path.join(cacheRoot, name)
-      const metrics = measureEntry(fullPath)
-      totalBytes += metrics.bytes
-      entryCount += 1
-    }
-  } catch {
-    // ignore read error
-  }
-
-  return { cacheRoot, totalBytes, entryCount }
+  const { entries } = listSessionCaches(cacheRoot)
+  const totalBytes = entries.reduce((sum, item) => sum + item.bytes, 0)
+  return { cacheRoot, totalBytes, entryCount: entries.length }
 }
 
-/**
- * 按设置中的过期天数（TTL）与容量上限（LRU）自动清理过期 BT 缓存。
- * 正在活跃播放的会话目录始终跳过。
- */
 export function pruneBtCache(): { removedCount: number; freedBytes: number } {
-  let retentionDays = 7
-  let maxSizeGb = 10
+  let tools
   try {
-    const { tools } = getSettingsBundle()
-    retentionDays = tools.btCacheRetentionDays
-    maxSizeGb = tools.btCacheMaxSizeGb
+    tools = getSettingsBundle().tools
   } catch {
     return { removedCount: 0, freedBytes: 0 }
   }
-
-  const cacheRoot = getBtCacheRoot()
-  if (!existsSync(cacheRoot)) {
-    return { removedCount: 0, freedBytes: 0 }
-  }
-
-  const activeName = activeSession?.sessionId ?? null
-  const entries: Array<{ name: string; fullPath: string; bytes: number; latestMtimeMs: number }> =
-    []
-
-  try {
-    for (const name of readdirSync(cacheRoot)) {
-      if (activeName && name === activeName) continue
-      const fullPath = path.join(cacheRoot, name)
-      const metrics = measureEntry(fullPath)
-      entries.push({ name, fullPath, ...metrics })
-    }
-  } catch {
-    return { removedCount: 0, freedBytes: 0 }
-  }
-
+  const days = tools.btCacheRetentionDays
+  const limit = tools.btCacheMaxSizeGb * 1024 ** 3
+  const now = Date.now()
+  const entries = listSessionCaches(getBtCacheRoot()).entries
+    .filter(({ dir }) => path.basename(dir) !== activeSession?.sessionId)
+    .sort((a, b) => a.latestMtimeMs - b.latestMtimeMs)
+  let total = entries.reduce((sum, item) => sum + item.bytes, 0)
   let removedCount = 0
   let freedBytes = 0
-  const now = Date.now()
-  const remaining: typeof entries = []
-
-  // 1. 按时间过期策略清理（0 = 切集/退出即清；>0 = 超过 N 天清理；-1 = 永不按时间清理）
   for (const item of entries) {
-    const shouldExpire =
-      retentionDays === 0 ||
-      (retentionDays > 0 && now - item.latestMtimeMs > retentionDays * 24 * 3600 * 1000)
-
-    if (shouldExpire) {
-      try {
-        rmSync(item.fullPath, { recursive: true, force: true })
-        removedCount += 1
-        freedBytes += item.bytes
-      } catch {
-        remaining.push(item)
-      }
-    } else {
-      remaining.push(item)
+    const expired = days === 0 || (days > 0 && now - item.latestMtimeMs > days * 86400000)
+    if ((expired || (limit > 0 && total > limit)) && removeSessionCache(item.dir)) {
+      total -= item.bytes
+      removedCount++
+      freedBytes += item.bytes
     }
   }
-
-  // 2. 按容量上限清理（超出上限时优先淘汰最旧的缓存目录）
-  if (maxSizeGb > 0) {
-    const limitBytes = maxSizeGb * 1024 * 1024 * 1024
-    let totalBytes = remaining.reduce((sum, e) => sum + e.bytes, 0)
-    if (totalBytes > limitBytes) {
-      remaining.sort((a, b) => a.latestMtimeMs - b.latestMtimeMs)
-      for (const item of remaining) {
-        if (totalBytes <= limitBytes) break
-        try {
-          rmSync(item.fullPath, { recursive: true, force: true })
-          totalBytes -= item.bytes
-          removedCount += 1
-          freedBytes += item.bytes
-        } catch {
-          // 忽略被占用的文件
-        }
-      }
-    }
-  }
-
   return { removedCount, freedBytes }
 }
 
@@ -228,55 +231,20 @@ function getVideoMimeType(fileName: string): string {
   }
 }
 
-function isVideoFile(fileName: string): boolean {
-  return VIDEO_EXTS.has(path.extname(fileName).toLowerCase())
-}
+function verifiedFileBytes(engine: TorrentStreamEngine, fileIndex: number): number {
+  const file = engine.files[fileIndex]
+  const pieceSize = engine.torrent?.pieceLength
+  const bits = engine.bitfield
+  if (!file || !bits || !pieceSize || pieceSize <= 0) return 0
 
-function pickBestVideoFileIndex(
-  files: BtStreamFileInfo[],
-  preferredEpisodeSort?: number | null,
-  explicitIndex?: number
-): number {
-  if (
-    typeof explicitIndex === 'number' &&
-    explicitIndex >= 0 &&
-    explicitIndex < files.length
-  ) {
-    return explicitIndex
+  // 合集的首尾分块可能跨文件，按与当前文件的交集计数。
+  const end = file.offset + file.length
+  let bytes = 0
+  for (let i = Math.floor(file.offset / pieceSize); i * pieceSize < end; i++) {
+    if (!bits.get(i)) continue
+    bytes += Math.min((i + 1) * pieceSize, end) - Math.max(i * pieceSize, file.offset)
   }
-
-  const videoFiles = files.filter((f) => f.isVideo)
-  if (videoFiles.length === 0) {
-    // 兜底选体积最大的文件
-    let maxIdx = 0
-    for (let i = 1; i < files.length; i++) {
-      if (files[i].length > files[maxIdx].length) maxIdx = i
-    }
-    return maxIdx
-  }
-
-  // 过滤预告/OP/ED/Sample（若还有其他正片）
-  const mainVideos = videoFiles.filter(
-    (f) => !/\b(ncop|nced|pv|cm|sample|menu|creditless)\b/i.test(f.name)
-  )
-  const pool = mainVideos.length > 0 ? mainVideos : videoFiles
-
-  if (typeof preferredEpisodeSort === 'number' && Number.isFinite(preferredEpisodeSort)) {
-    const matched = pool.find((f) => f.episodeGuess === preferredEpisodeSort)
-    if (matched) return matched.index
-  }
-
-  // 优先选体积最大的 MP4（内置播放器兼容性最好），否则体积最大的视频
-  const sorted = [...pool].sort((a, b) => {
-    const aMp4 = path.extname(a.name).toLowerCase() === '.mp4' ? 1 : 0
-    const bMp4 = path.extname(b.name).toLowerCase() === '.mp4' ? 1 : 0
-    if (aMp4 !== bMp4 && Math.abs(a.length - b.length) < Math.max(a.length, b.length) * 0.4) {
-      return bMp4 - aMp4
-    }
-    return b.length - a.length
-  })
-
-  return sorted[0].index
+  return bytes
 }
 
 function buildStatusSnapshot(): BtStreamStatus {
@@ -301,7 +269,7 @@ function buildStatusSnapshot(): BtStreamStatus {
 
   const file = activeSession.files[activeSession.selectedFileIndex]
   const fileSize = file?.length ?? 0
-  const downloaded = activeSession.engine.swarm?.downloaded ?? 0
+  const downloaded = file ? verifiedFileBytes(activeSession.engine, file.index) : 0
   const dlSpeed =
     typeof activeSession.engine.swarm?.downloadSpeed === 'function'
       ? activeSession.engine.swarm.downloadSpeed()
@@ -315,7 +283,7 @@ function buildStatusSnapshot(): BtStreamStatus {
 
   let computedState = activeSession.state
   if (computedState !== 'error' && computedState !== 'fetching_metadata') {
-    if (progress >= 0.995) {
+    if (fileSize > 0 && downloaded === fileSize) {
       computedState = 'ready'
     } else if (activeSession.hasClientStreamed || downloaded > 2 * 1024 * 1024) {
       computedState = 'streaming'
@@ -363,6 +331,23 @@ function stopStatusTimer(): void {
   }
 }
 
+function parseByteRange(header: string, size: number): { start: number; end: number } | null {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(header)
+  if (!match || size <= 0) return null
+
+  const [, first, last] = match
+  if (!first) {
+    // bytes=-N 表示文件末尾的 N 个字节。
+    const length = Number(last)
+    if (!length) return null
+    return { start: Math.max(0, size - length), end: size - 1 }
+  }
+
+  const start = Number(first)
+  const end = last ? Math.min(Number(last), size - 1) : size - 1
+  return start <= end ? { start, end } : null
+}
+
 function handleStreamHttpRequest(req: IncomingMessage, res: ServerResponse): void {
   const urlPath = (req.url ?? '').split('?')[0]
   const match = urlPath.match(/^\/bt\/([^/]+)\/(\d+)$/)
@@ -384,8 +369,6 @@ function handleStreamHttpRequest(req: IncomingMessage, res: ServerResponse): voi
   const contentType = getVideoMimeType(file.name)
   const rangeHeader = req.headers.range
 
-  activeSession.hasClientStreamed = true
-
   if (req.method === 'HEAD') {
     res.writeHead(200, {
       'Content-Type': contentType,
@@ -397,30 +380,15 @@ function handleStreamHttpRequest(req: IncomingMessage, res: ServerResponse): voi
     return
   }
 
-  if (rangeHeader) {
-    const rangeMatch = rangeHeader.match(/bytes=(\d*)-(\d*)/)
-    if (!rangeMatch) {
-      res.writeHead(416, { 'Content-Range': `bytes */${totalSize}` })
-      res.end()
-      return
-    }
-    const start = rangeMatch[1] ? Number.parseInt(rangeMatch[1], 10) : 0
-    const end = rangeMatch[2]
-      ? Math.min(Number.parseInt(rangeMatch[2], 10), totalSize - 1)
-      : totalSize - 1
-
-    if (
-      !Number.isFinite(start) ||
-      !Number.isFinite(end) ||
-      start < 0 ||
-      start >= totalSize ||
-      start > end
-    ) {
+  if (rangeHeader !== undefined) {
+    const range = parseByteRange(rangeHeader, totalSize)
+    if (!range) {
       res.writeHead(416, { 'Content-Range': `bytes */${totalSize}` })
       res.end()
       return
     }
 
+    const { start, end } = range
     const chunkSize = end - start + 1
     res.writeHead(206, {
       'Content-Range': `bytes ${start}-${end}/${totalSize}`,
@@ -430,6 +398,7 @@ function handleStreamHttpRequest(req: IncomingMessage, res: ServerResponse): voi
       'Cache-Control': 'no-store'
     })
 
+    if (fileIdx === activeSession.selectedFileIndex) activeSession.hasClientStreamed = true
     const stream = file.createReadStream({ start, end })
     stream.on('error', () => {
       if (!res.writableEnded) res.end()
@@ -448,6 +417,7 @@ function handleStreamHttpRequest(req: IncomingMessage, res: ServerResponse): voi
     'Cache-Control': 'no-store'
   })
 
+  if (fileIdx === activeSession.selectedFileIndex) activeSession.hasClientStreamed = true
   const stream = file.createReadStream()
   stream.on('error', () => {
     if (!res.writableEnded) res.end()
@@ -461,22 +431,37 @@ function handleStreamHttpRequest(req: IncomingMessage, res: ServerResponse): voi
 async function ensureHttpServer(): Promise<number> {
   if (httpServer && httpPort > 0) return httpPort
 
-  return await new Promise<number>((resolve, reject) => {
+  if (serverStarting) return serverStarting
+
+  serverStarting = new Promise<number>((resolve, reject) => {
     const server = http.createServer(handleStreamHttpRequest)
+    httpServer = server
     server.on('error', (err) => {
       reject(err)
     })
     server.listen(0, '127.0.0.1', () => {
+      if (httpServer !== server) {
+        server.close()
+        reject(new Error('播放服务已停止'))
+        return
+      }
       const addr = server.address()
       if (!addr || typeof addr === 'string') {
         reject(new Error('无法启动本地 BT 流媒体端口'))
         return
       }
-      httpServer = server
       httpPort = addr.port
       resolve(httpPort)
     })
+  }).finally(() => {
+    serverStarting = null
   })
+  return serverStarting
+}
+
+function cancelStreamRequest(): void {
+  streamRequest?.abort(new Error('已取消播放请求'))
+  streamRequest = null
 }
 
 async function destroyActiveEngine(removeCache: boolean): Promise<void> {
@@ -486,31 +471,26 @@ async function destroyActiveEngine(removeCache: boolean): Promise<void> {
   if (!prev) return
 
   await new Promise<void>((resolve) => {
-    try {
-      prev.engine.destroy(() => resolve())
-      setTimeout(resolve, 1500)
-    } catch {
+    const timer = setTimeout(resolve, 1500)
+    const finish = () => {
+      clearTimeout(timer)
       resolve()
+    }
+    try {
+      prev.engine.destroy(finish)
+    } catch {
+      finish()
     }
   })
 
-  if (removeCache && prev.cacheDir && existsSync(prev.cacheDir)) {
-    try {
-      rmSync(prev.cacheDir, { recursive: true, force: true })
-    } catch {
-      // 忽略 Windows 文件锁暂未释放的情况
-    }
-  }
+  if (removeCache) removeSessionCache(path.dirname(prev.cacheDir))
 }
 
 function selectEngineFile(session: ActiveBtSession, targetIndex: number): void {
-  session.engine.files.forEach((f, idx) => {
-    if (idx === targetIndex) {
-      f.select()
-    } else {
-      f.deselect()
-    }
-  })
+  if (session.selectedFileIndex === targetIndex) return
+  // torrent-stream 按分块区间取消选择，先释放旧选择，避免误取消同区间的新文件。
+  session.engine.files[session.selectedFileIndex]?.deselect()
+  session.engine.files[targetIndex].select()
   session.selectedFileIndex = targetIndex
 }
 
@@ -524,38 +504,50 @@ export async function startBtStream(
 
   // 先停止已有会话：若策略为「切集/退出时立即清理」(0) 则立即删除上次缓存，否则保留并交由过期/容量策略管理
   const retentionDays = getSettingsBundle().tools.btCacheRetentionDays
+  cancelStreamRequest()
+  streamRequest = new AbortController()
+  const { signal } = streamRequest
   await destroyActiveEngine(retentionDays === 0)
+  signal.throwIfAborted()
   pruneBtCache()
   const port = await ensureHttpServer()
+  signal.throwIfAborted()
 
   let sourcePayload: string | Buffer = raw
-  let magnetUrl: string | null = raw.startsWith('magnet:') ? raw : null
+  const magnetUrl: string | null = raw.startsWith('magnet:') ? raw : null
 
   // 若是 HTTP(S) .torrent 地址，通过主进程代理下载为 Buffer，秒拿元数据
   if (/^https?:\/\//i.test(raw)) {
     const { buffer } = await fetchBuffer(raw, {
+      signal,
       timeoutMs: 15000,
       headers: {
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
       }
     })
+    signal.throwIfAborted()
     sourcePayload = buffer
   }
 
   const sessionId = randomUUID().slice(0, 12)
-  const cacheDir = path.join(getBtCacheRoot(), sessionId)
-  mkdirSync(cacheDir, { recursive: true })
+  const cacheDir = createSessionCache(sessionId)
 
-  const engine = torrentStream(sourcePayload, {
-    path: cacheDir,
-    connections: 80,
-    uploads: 8,
-    verify: true,
-    dht: true,
-    tracker: true,
-    trackers: EXTRA_TRACKERS
-  })
+  let engine: TorrentStreamEngine
+  try {
+    engine = torrentStream(sourcePayload, {
+      path: cacheDir,
+      connections: 80,
+      uploads: 8,
+      verify: true,
+      dht: true,
+      tracker: true,
+      trackers: EXTRA_TRACKERS
+    })
+  } catch (err) {
+    removeSessionCache(path.dirname(cacheDir))
+    throw err
+  }
 
   const session: ActiveBtSession = {
     sessionId,
@@ -563,7 +555,7 @@ export async function startBtStream(
     cacheDir,
     magnetUrl,
     files: [],
-    selectedFileIndex: 0,
+    selectedFileIndex: -1,
     state: 'fetching_metadata',
     hasClientStreamed: false
   }
@@ -571,75 +563,52 @@ export async function startBtStream(
   startStatusTimer()
   broadcastStatus()
 
-  // 等待种子元数据就绪
-  await new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      reject(new Error('获取资源信息超时，可能当前无人做种或网络受限'))
-    }, METADATA_TIMEOUT_MS)
+  try {
+    await waitForMetadata(engine, signal, METADATA_TIMEOUT_MS)
+    signal.throwIfAborted()
+    if (engine.torrent?.infoHash && !session.magnetUrl) {
+      session.magnetUrl = `magnet:?xt=urn:btih:${engine.torrent.infoHash.toLowerCase()}&dn=${encodeURIComponent(
+        input.title
+      )}`
+    }
 
-    engine.once('ready', () => {
-      clearTimeout(timeout)
-      resolve()
+    const files = engine.files.map(describeBtFile)
+    session.files = files
+    const sorts = input.preferredEpisodeSort == null ? [] : [input.preferredEpisodeSort]
+    const selectedIndex = input.fileIndex ?? pickVideoIndices(files, sorts)[0]
+    if (!files[selectedIndex]?.isVideo) throw new Error('无效的视频文件索引')
+    engine.on('error', (err: Error) => {
+      if (activeSession !== session) return
+      session.state = 'error'
+      session.error = formatUserError(err, '播放服务异常，请尝试切换其他片源')
+      broadcastStatus()
     })
-    engine.once('error', (err: Error) => {
-      clearTimeout(timeout)
-      reject(err)
-    })
-  }).catch(async (err) => {
+    session.state = 'buffering'
+    selectEngineFile(session, selectedIndex)
+    broadcastStatus()
+
+    const chosen = files[selectedIndex]
+    const streamUrl = `http://127.0.0.1:${port}/bt/${sessionId}/${selectedIndex}`
+
+    return {
+      sessionId,
+      streamUrl,
+      fileName: chosen.name,
+      fileIndex: selectedIndex,
+      fileSize: chosen.length,
+      files,
+      cacheDir,
+      magnetUrl: session.magnetUrl
+    }
+  } catch (err) {
+    // 旧请求的失败或超时不能关闭已经接管播放的新会话。
+    if (activeSession !== session || signal.aborted) throw new Error('已取消播放请求')
     const cleanMsg = formatUserError(err, '播放服务启动失败，请尝试切换其他片源')
     session.state = 'error'
     session.error = cleanMsg
     broadcastStatus()
     await destroyActiveEngine(true)
     throw new Error(cleanMsg)
-  })
-
-  if (engine.torrent?.infoHash && !session.magnetUrl) {
-    session.magnetUrl = `magnet:?xt=urn:btih:${engine.torrent.infoHash.toLowerCase()}&dn=${encodeURIComponent(
-      input.title
-    )}`
-  }
-
-  const files: BtStreamFileInfo[] = engine.files.map((f, index) => {
-    const video = isVideoFile(f.name)
-    const ep = video ? parseEpisodeGuess(f.name).episodeSort : null
-    return {
-      index,
-      name: f.name,
-      path: f.path,
-      length: f.length,
-      isVideo: video,
-      episodeGuess: ep
-    }
-  })
-
-  if (files.length === 0) {
-    await destroyActiveEngine(true)
-    throw new Error('种子内未找到任何可播放文件')
-  }
-
-  session.files = files
-  const selectedIndex = pickBestVideoFileIndex(
-    files,
-    input.preferredEpisodeSort,
-    input.fileIndex
-  )
-  selectEngineFile(session, selectedIndex)
-  session.state = 'buffering'
-  broadcastStatus()
-
-  const chosen = files[selectedIndex]
-  const streamUrl = `http://127.0.0.1:${port}/bt/${sessionId}/${selectedIndex}`
-
-  return {
-    sessionId,
-    streamUrl,
-    fileName: chosen.name,
-    fileIndex: selectedIndex,
-    fileSize: chosen.length,
-    files,
-    cacheDir,
-    magnetUrl: session.magnetUrl
   }
 }
 
@@ -647,7 +616,7 @@ export async function selectBtStreamFile(fileIndex: number): Promise<BtStreamSta
   if (!activeSession || httpPort <= 0) {
     throw new Error('当前没有正在运行的 BT 会话')
   }
-  if (fileIndex < 0 || fileIndex >= activeSession.files.length) {
+  if (!activeSession.files[fileIndex]?.isVideo) {
     throw new Error('无效的视频文件索引')
   }
 
@@ -670,6 +639,7 @@ export async function selectBtStreamFile(fileIndex: number): Promise<BtStreamSta
 }
 
 export async function stopBtStream(removeCache = false): Promise<void> {
+  cancelStreamRequest()
   await destroyActiveEngine(removeCache)
   broadcastStatus()
 }
@@ -679,29 +649,23 @@ export function getBtStreamStatus(): BtStreamStatus {
 }
 
 export async function clearBtCache(): Promise<{ cleared: boolean; freedBytes: number }> {
-  const before = getBtCacheStats().totalBytes
-  await destroyActiveEngine(true)
   const root = getBtCacheRoot()
-  try {
-    if (existsSync(root)) {
-      for (const name of readdirSync(root)) {
-        try {
-          rmSync(path.join(root, name), { recursive: true, force: true })
-        } catch {
-          // 忽略部分被占用文件
-        }
-      }
-    } else {
-      mkdirSync(root, { recursive: true })
-    }
-  } catch {
-    // 忽略目录访问异常
+  cancelStreamRequest()
+  await destroyActiveEngine(false)
+  let freedBytes = 0
+  const { entries, readable } = listSessionCaches(root)
+  let cleared = readable
+  for (const { dir, bytes } of entries) {
+    if (path.basename(dir) === activeSession?.sessionId) continue
+    if (removeSessionCache(dir)) freedBytes += bytes
+    else cleared = false
   }
   broadcastStatus()
-  return { cleared: true, freedBytes: before }
+  return { cleared, freedBytes }
 }
 
 export function shutdownBtStreamer(): void {
+  cancelStreamRequest()
   stopStatusTimer()
   let cleanupOnQuit = false
   try {
@@ -718,13 +682,7 @@ export function shutdownBtStreamer(): void {
     }
     activeSession = null
   }
-  if (cleanupOnQuit && prevCacheDir && existsSync(prevCacheDir)) {
-    try {
-      rmSync(prevCacheDir, { recursive: true, force: true })
-    } catch {
-      // ignore
-    }
-  }
+  if (cleanupOnQuit && prevCacheDir) removeSessionCache(path.dirname(prevCacheDir))
   if (cleanupOnQuit) {
     pruneBtCache()
   }

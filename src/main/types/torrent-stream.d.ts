@@ -26,6 +26,9 @@ declare module 'torrent-stream' {
 
   export interface TorrentStreamEngine extends EventEmitter {
     files: TorrentStreamFile[]
+    store: {
+      put: (index: number, data: Buffer, cb?: (err?: Error | null) => void) => void
+    } | null
     swarm: TorrentStreamSwarm
     bitfield?: TorrentStreamBitfield | null
     torrent?: {
@@ -35,7 +38,7 @@ declare module 'torrent-stream' {
       length?: number
       pieces?: string[]
     }
-    destroy: (cb?: () => void) => void
+    destroy: (cb?: (err?: Error | null) => void) => void
     remove: (keepPieces: boolean, cb?: () => void) => void
   }
 

@@ -136,18 +136,22 @@ export async function fetchJson<T>(
 
 export async function fetchBuffer(
   url: string,
-  options: { headers?: Record<string, string>; timeoutMs?: number } = {}
+  options: { headers?: Record<string, string>; timeoutMs?: number; signal?: AbortSignal } = {}
 ): Promise<{ buffer: Buffer; contentType: string | null }> {
   const ses = await getApiSession()
   const timeoutMs = options.timeoutMs ?? 15000
   const controller = new AbortController()
+  const signal = options.signal
+    ? AbortSignal.any([controller.signal, options.signal])
+    : controller.signal
+  signal.throwIfAborted()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
 
   try {
     const res = await ses.fetch(url, {
       method: 'GET',
       headers: options.headers,
-      signal: controller.signal
+      signal
     })
 
     if (!res.ok) {
@@ -161,7 +165,7 @@ export async function fetchBuffer(
     }
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error('下载超时，请检查网络连接或代理设置')
+      throw new Error(options.signal?.aborted ? '已取消下载' : '下载超时，请检查网络连接或代理设置')
     }
     throw new Error(formatUserError(err, '下载资源失败，请检查网络连接或代理设置'))
   } finally {

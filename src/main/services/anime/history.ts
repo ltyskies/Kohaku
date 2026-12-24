@@ -9,7 +9,9 @@ import type {
   SaveWatchProgressResult
 } from '@shared/types'
 
-function mapRow(row: typeof animeWatchHistory.$inferSelect): AnimeWatchHistoryRecord {
+type HistoryRow = typeof animeWatchHistory.$inferSelect
+
+function mapRow(row: HistoryRow, threshold: number): AnimeWatchHistoryRecord {
   return {
     bangumiSubjectId: row.bangumiSubjectId,
     episodeId: row.episodeId,
@@ -18,6 +20,7 @@ function mapRow(row: typeof animeWatchHistory.$inferSelect): AnimeWatchHistoryRe
     lastChannel: row.lastChannel ?? null,
     positionSec: row.positionSec,
     durationSec: row.durationSec,
+    completed: getWatchStats(row, threshold).completedAt !== null,
     syncedToBgm: row.syncedToBgm === 1,
     updatedAt: row.updatedAt
   }
@@ -42,6 +45,26 @@ export function isHistoryEpisodeCompleted(
   return positionSec / durationSec >= threshold || durationSec - positionSec <= 30
 }
 
+function viewedSeconds(position: number, duration: number): number {
+  return Math.max(0, duration > 0 ? Math.min(position, duration) : position)
+}
+
+// 旧库的新增列为空。首次读取沿用原统计口径，在覆盖断点之前保存历史值。
+export function getWatchStats(row: HistoryRow, threshold: number) {
+  const synced = row.syncedToBgm === 1
+  const watchedSec = row.watchedSec ?? (
+    synced && row.positionSec <= 0
+      ? row.durationSec > 0 ? row.durationSec : 1440
+      : viewedSeconds(row.positionSec, row.durationSec)
+  )
+  const completedAt = row.completedAt ?? (
+    synced || isHistoryEpisodeCompleted(row.positionSec, row.durationSec, threshold)
+      ? row.updatedAt
+      : null
+  )
+  return { watchedSec, watchedAt: row.watchedAt ?? row.updatedAt, completedAt }
+}
+
 export function listWatchHistory(
   bangumiSubjectId?: number
 ): AnimeWatchHistoryRecord[] {
@@ -61,7 +84,8 @@ export function listWatchHistory(
           .limit(100)
           .all()
 
-  return rows.map(mapRow)
+  const threshold = getLocalWatchedThreshold()
+  return rows.map((row) => mapRow(row, threshold))
 }
 
 export function listWatchSummaries(): AnimeSubjectWatchSummary[] {
@@ -76,7 +100,7 @@ export function listWatchSummaries(): AnimeSubjectWatchSummary[] {
   const map = new Map<number, AnimeSubjectWatchSummary>()
 
   for (const row of rows) {
-    const completed = isHistoryEpisodeCompleted(row.positionSec, row.durationSec, threshold)
+    const completed = getWatchStats(row, threshold).completedAt !== null
     const existing = map.get(row.bangumiSubjectId)
     if (!existing) {
       map.set(row.bangumiSubjectId, {
@@ -115,44 +139,38 @@ export async function saveWatchProgress(
     )
     .get()
 
-  db.insert(animeWatchHistory)
+  const threshold = getLocalWatchedThreshold()
+  const previous = existing ? getWatchStats(existing, threshold) : null
+  const seconds = viewedSeconds(safePos, safeDur)
+  const progress = {
+    episodeSort: input.episodeSort ?? existing?.episodeSort ?? null,
+    lastSourceId: input.lastSourceId ?? existing?.lastSourceId ?? null,
+    lastChannel: input.lastChannel ?? existing?.lastChannel ?? null,
+    positionSec: safePos,
+    durationSec: safeDur,
+    // 统计每集最远进度，快退、重看和重复保存都不重复计时。
+    watchedSec: Math.max(previous?.watchedSec ?? 0, seconds),
+    watchedAt: previous && previous.watchedSec >= seconds ? previous.watchedAt : now,
+    completedAt: previous?.completedAt ??
+      (isHistoryEpisodeCompleted(safePos, safeDur, threshold) ? now : null),
+    updatedAt: now
+  }
+
+  const latest = db.insert(animeWatchHistory)
     .values({
       bangumiSubjectId: input.bangumiSubjectId,
       episodeId: input.episodeId,
-      episodeSort: input.episodeSort ?? existing?.episodeSort ?? null,
-      lastSourceId: input.lastSourceId ?? existing?.lastSourceId ?? null,
-      lastChannel: input.lastChannel ?? existing?.lastChannel ?? null,
-      positionSec: safePos,
-      durationSec: safeDur,
-      syncedToBgm: existing?.syncedToBgm ?? 0,
-      updatedAt: now
+      ...progress
     })
     .onConflictDoUpdate({
       target: [animeWatchHistory.bangumiSubjectId, animeWatchHistory.episodeId],
-      set: {
-        episodeSort: input.episodeSort ?? existing?.episodeSort ?? null,
-        lastSourceId: input.lastSourceId ?? existing?.lastSourceId ?? null,
-        lastChannel: input.lastChannel ?? existing?.lastChannel ?? null,
-        positionSec: safePos,
-        durationSec: safeDur,
-        updatedAt: now
-      }
+      set: progress
     })
-    .run()
-
-  const latest = db
-    .select()
-    .from(animeWatchHistory)
-    .where(
-      and(
-        eq(animeWatchHistory.bangumiSubjectId, input.bangumiSubjectId),
-        eq(animeWatchHistory.episodeId, input.episodeId)
-      )
-    )
-    .get()!
+    .returning()
+    .get()
 
   return {
-    history: mapRow(latest),
+    history: mapRow(latest, threshold),
     autoSyncedToBgm: false
   }
 }

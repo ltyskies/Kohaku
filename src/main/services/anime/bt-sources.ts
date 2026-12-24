@@ -1,3 +1,4 @@
+import { parseEpisodeGuess } from '@shared/utils/bt-files'
 import * as cheerio from 'cheerio'
 import { fetchText } from '@main/services/api/http'
 import { formatUserError } from '@shared/utils/error-message'
@@ -8,6 +9,8 @@ import type {
   BtSourceError,
   BtSourceId
 } from '@shared/types'
+
+export { parseEpisodeGuess }
 
 const SOURCE_TIMEOUT_MS = 9000
 
@@ -109,59 +112,6 @@ function parseSizeTextToBytes(text: string | null | undefined): number | null {
   if (unit === 'GB' || unit === 'GIB') return Math.round(value * 1024 * 1024 * 1024)
   if (unit === 'TB' || unit === 'TIB') return Math.round(value * 1024 * 1024 * 1024 * 1024)
   return null
-}
-
-function isExcludedEpisodeNumber(num: number): boolean {
-  if (!Number.isFinite(num) || num < 0 || num > 1999) return true
-  if (num === 480 || num === 720 || num === 1080 || num === 2160 || num === 264 || num === 265) {
-    return true
-  }
-  if (num >= 1980 && num <= 2035) return true
-  return false
-}
-
-export function parseEpisodeGuess(title: string): {
-  episodeSort: number | null
-  isCollection: boolean
-} {
-  const cleaned = title.replace(/\s+/g, ' ').trim()
-
-  // 判断是否为合集/全集
-  const collectionPattern =
-    /(?:0?\d{1,3}\s*[-~～]\s*0?\d{1,3}(?:\s*[话話集]|[\]】\s])|全\s*\d*\s*[话話集]|合集|\b(?:complete|batch)\b)/i
-  if (collectionPattern.test(cleaned)) {
-    return { episodeSort: null, isCollection: true }
-  }
-
-  // 1) 第XX话 / 第XX集
-  const cnMatch = cleaned.match(/第\s*0*(\d+(?:\.\d+)?)\s*[话話集]/)
-  if (cnMatch) {
-    const n = Number.parseFloat(cnMatch[1])
-    if (!isExcludedEpisodeNumber(n)) return { episodeSort: n, isCollection: false }
-  }
-
-  // 2) S01E05 / EP05 / E05
-  const epMatch = cleaned.match(/(?:^|[\s\[【(\-_])(?:S\d{1,2}E|EP?)0*(\d+(?:\.\d+)?)(?:v\d)?(?=[\s\]】)\-_.]|$)/i)
-  if (epMatch) {
-    const n = Number.parseFloat(epMatch[1])
-    if (!isExcludedEpisodeNumber(n)) return { episodeSort: n, isCollection: false }
-  }
-
-  // 3) " - 05 " 或 " - 05v2 "
-  const dashMatch = cleaned.match(/\s[-–—]\s*0*(\d{1,3}(?:\.\d+)?)(?:v\d)?(?=\s|\[|【|\(|$)/)
-  if (dashMatch) {
-    const n = Number.parseFloat(dashMatch[1])
-    if (!isExcludedEpisodeNumber(n)) return { episodeSort: n, isCollection: false }
-  }
-
-  // 4) [05] / 【05】 / [05v2]
-  const bracketMatches = [...cleaned.matchAll(/[\[【]0*(\d{1,3}(?:\.\d+)?)(?:v\d)?[\]】]/g)]
-  for (const m of bracketMatches) {
-    const n = Number.parseFloat(m[1])
-    if (!isExcludedEpisodeNumber(n)) return { episodeSort: n, isCollection: false }
-  }
-
-  return { episodeSort: null, isCollection: false }
 }
 
 export function parseReleaseMeta(title: string, authorHint?: string | null): {

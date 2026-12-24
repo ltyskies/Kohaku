@@ -73,18 +73,6 @@ function formatEpisodeLabel(ep: BgmEpisode): string {
   return ep.type === 0 ? `第 ${ep.sort} 集` : `SP ${ep.sort}`
 }
 
-function isHistoryCompleted(
-  hist: AnimeWatchHistoryRecord | undefined,
-  threshold: number
-): boolean {
-  if (!hist || !Number.isFinite(hist.durationSec) || hist.durationSec <= 30) return false
-  if (!Number.isFinite(hist.positionSec) || hist.positionSec <= 0) return false
-  return (
-    hist.positionSec / hist.durationSec >= threshold ||
-    hist.durationSec - hist.positionSec <= 30
-  )
-}
-
 function isHistoryAtVeryEnd(hist: AnimeWatchHistoryRecord | undefined): boolean {
   if (!hist || !Number.isFinite(hist.durationSec) || hist.durationSec <= 30) return false
   return (
@@ -105,9 +93,6 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
   const queryClient = useQueryClient()
   const pushToast = useAppStore((s) => s.pushToast)
   const nsfwSafeMode = useAppStore((s) => s.general.nsfwSafeMode)
-  const watchedThreshold = useAppStore((s) =>
-    Math.min(0.99, Math.max(0.5, s.general.autoSyncBangumiThreshold || 0.85))
-  )
   const openInPlayer = usePlayerStore((s) => s.openInPlayer)
   const downloadTasks = useDownloadStore((s) => s.tasks)
   const openDownloadManager = useDownloadStore((s) => s.openManager)
@@ -211,7 +196,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
 
     let watchedMainCount = 0
     for (const ep of mainEpisodes) {
-      if (isHistoryCompleted(historyByEp.get(ep.id), watchedThreshold)) {
+      if (historyByEp.get(ep.id)?.completed) {
         watchedMainCount += 1
       }
     }
@@ -272,7 +257,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
       heroLabel,
       preferredSubgroup: latestRecord?.lastChannel ?? null
     }
-  }, [detail, mainEpisodes, watchHistory, historyByEp, watchedThreshold])
+  }, [detail, mainEpisodes, watchHistory, historyByEp])
 
   // 本番剧相关的后台批量下载任务
   const subjectDownloads = useMemo(
@@ -441,7 +426,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
             sourceId: `bt:${item.sourceId}`,
             channelName: item.subgroup ?? item.sourceName,
             btAutoResolve: true,
-            watched: isHistoryCompleted(hist, watchedThreshold),
+            watched: Boolean(hist?.completed),
             savedPositionSec: hist?.positionSec,
             savedDurationSec: hist?.durationSec
           }
@@ -514,7 +499,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
         'success'
       )
     },
-    [detail, historyByEp, mainEpisodes, openInPlayer, pushToast, watchedThreshold]
+    [detail, historyByEp, mainEpisodes, openInPlayer, pushToast]
   )
 
   const activeChannel = sourceDetail?.channels[activeChannelIdx]
@@ -582,7 +567,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
               sourceId: activeSourceItem.sourceId,
               sourcePageUrl: ep.url,
               channelName,
-              watched: isHistoryCompleted(epHist, watchedThreshold),
+              watched: Boolean(epHist?.completed),
               savedPositionSec: epHist?.positionSec,
               savedDurationSec: epHist?.durationSec
             }
@@ -634,7 +619,6 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
       activeChannelIdx,
       subjectId,
       pushToast,
-      watchedThreshold,
       openInPlayer
     ]
   )
@@ -911,10 +895,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
     const totalLabel = totalEpDisplay || '?'
     const { watchedMainCount, latestEpisode } = localWatchStats
     if (latestEpisode) {
-      const latestCompleted = isHistoryCompleted(
-        historyByEp.get(latestEpisode.id),
-        watchedThreshold
-      )
+      const latestCompleted = historyByEp.get(latestEpisode.id)?.completed
       if (!latestCompleted) {
         if (watchedMainCount > 0) {
           return `本地已看 ${watchedMainCount} / ${totalLabel} 集 · 看到${formatEpisodeLabel(latestEpisode)}`
@@ -923,7 +904,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
       }
     }
     return `本地已看 ${watchedMainCount} / ${totalLabel} 集`
-  }, [totalEpDisplay, localWatchStats, historyByEp, watchedThreshold])
+  }, [totalEpDisplay, localWatchStats, historyByEp])
 
   return (
     <div className="flex w-full flex-col gap-6 pb-10">
@@ -1320,7 +1301,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
                     {visibleEpisodes.map((ep, idx) => {
                       const hist = historyByEp.get(ep.id)
-                      const locallyWatched = isHistoryCompleted(hist, watchedThreshold)
+                      const locallyWatched = Boolean(hist?.completed)
                       const isLatestLocal = localWatchStats.latestEpisode?.id === ep.id
                       const progressPct =
                         hist && hist.durationSec > 0

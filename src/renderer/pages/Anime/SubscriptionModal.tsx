@@ -8,7 +8,9 @@ import {
   Trash2,
   X
 } from 'lucide-react'
+import { ModalOverlay } from '@renderer/components/ModalOverlay'
 import { useAppStore } from '@renderer/stores/useAppStore'
+import { formatUserError } from '@shared/utils/error-message'
 import type { AnimeResolvedSource } from '@shared/types'
 
 interface SubscriptionModalProps {
@@ -17,11 +19,11 @@ interface SubscriptionModalProps {
 
 const EXAMPLE_RULE_JSON = JSON.stringify(
   {
-    name: '示例规则合集',
+    name: '示例在线片源',
     sources: [
       {
         id: 'example-source-1',
-        name: '示例在线源',
+        name: '示例线路 1',
         baseUrl: 'https://example.com',
         tier: 1,
         search: {
@@ -83,9 +85,9 @@ export function SubscriptionModal({ onClose }: SubscriptionModalProps) {
       setUrl('')
       setRawJson('')
       invalidate()
-      pushToast('已添加追番规则订阅', 'success')
+      pushToast('已添加在线片源订阅', 'success')
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '添加订阅失败', 'error')
+      pushToast(formatUserError(err, '添加片源失败，请检查链接或格式'), 'error')
     } finally {
       setSubmitting(false)
     }
@@ -96,9 +98,9 @@ export function SubscriptionModal({ onClose }: SubscriptionModalProps) {
     try {
       await window.api.anime.refreshSubscription(subId)
       invalidate()
-      pushToast('远端规则已热更新（本地数据源开关与 Tier 优先级已保留）', 'success')
+      pushToast('片源已更新，你的开关与路线优先级已保留', 'success')
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '刷新失败', 'error')
+      pushToast(formatUserError(err, '更新片源失败，请检查网络连接'), 'error')
     } finally {
       setRefreshingId(null)
     }
@@ -112,7 +114,7 @@ export function SubscriptionModal({ onClose }: SubscriptionModalProps) {
   const handleDeleteSub = async (subId: string) => {
     await window.api.anime.deleteSubscription(subId)
     invalidate()
-    pushToast('已移除规则订阅', 'info')
+    pushToast('已移除该片源订阅', 'info')
   }
 
   const handleUpdateSourcePref = async (
@@ -128,53 +130,50 @@ export function SubscriptionModal({ onClose }: SubscriptionModalProps) {
   }
 
   return (
-    <div className="fixed inset-y-0 right-0 left-[var(--sidebar-width,228px)] z-50 flex items-center justify-center bg-black/65 p-6 backdrop-blur-sm transition-[left] duration-200">
-      <div className="kohaku-glass flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-[var(--radius-card)] border border-[var(--glass-border)] shadow-2xl">
+    <ModalOverlay onClose={onClose} closeDisabled={submitting}>
+      <div className="kohaku-modal flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden">
         {/* 头部 */}
-        <div className="flex items-center justify-between border-b border-[var(--glass-border)] px-5 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--glass-border)] px-6 py-5">
           <div>
-            <h2 className="text-base font-semibold text-[var(--text-primary)]">
-              外部规则订阅与数据源管理
+            <h2 className="text-lg font-bold text-[var(--text-primary)]">
+              自定义在线片源
             </h2>
-            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-              远端规则热更新仅覆盖规则定义，绝不覆盖你在本地调整的数据源开关与 Tier 优先级
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              添加在线片源链接或本地片源配置；点击更新时会自动保留你的启用开关与路线优先级
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-white/10 hover:text-[var(--text-primary)]"
+            className="ui-btn-secondary cursor-pointer rounded-xl p-2"
+            title="关闭"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto p-5">
-          {/* 添加订阅表单 */}
-          <div className="rounded-xl border border-[var(--glass-border)] bg-black/20 p-4">
-            <div className="mb-3 flex items-center justify-between">
+        <div className="flex-1 space-y-6 overflow-y-auto p-6">
+          {/* 添加片源表单 */}
+          <div className="glass-subtle p-4">
+            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
               <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => setMode('url')}
-                  className={`rounded-lg px-3 py-1 text-xs font-medium transition ${
-                    mode === 'url'
-                      ? 'bg-[var(--accent-color)] text-white'
-                      : 'bg-white/5 text-[var(--text-secondary)] hover:bg-white/10'
+                  className={`cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-medium transition ${
+                    mode === 'url' ? 'accent-pill' : 'ui-btn-secondary'
                   }`}
                 >
-                  远端 JSON 订阅 URL
+                  在线订阅链接
                 </button>
                 <button
                   type="button"
                   onClick={() => setMode('json')}
-                  className={`rounded-lg px-3 py-1 text-xs font-medium transition ${
-                    mode === 'json'
-                      ? 'bg-[var(--accent-color)] text-white'
-                      : 'bg-white/5 text-[var(--text-secondary)] hover:bg-white/10'
+                  className={`cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-medium transition ${
+                    mode === 'json' ? 'accent-pill' : 'ui-btn-secondary'
                   }`}
                 >
-                  粘贴本地规则 JSON
+                  导入片源配置
                 </button>
               </div>
 
@@ -182,20 +181,21 @@ export function SubscriptionModal({ onClose }: SubscriptionModalProps) {
                 <button
                   type="button"
                   onClick={() => setRawJson(EXAMPLE_RULE_JSON)}
-                  className="flex items-center gap-1 text-xs text-[var(--accent-color)] hover:underline"
+                  className="flex cursor-pointer items-center gap-1 text-xs font-medium text-[var(--accent-color)] hover:underline"
                 >
-                  <FileCode2 className="h-3.5 w-3.5" /> 填入示例模板
+                  <FileCode2 className="h-3.5 w-3.5" />
+                  填入示例模板
                 </button>
               )}
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="订阅名称（可选，默认读取 JSON 内 name 或域名）"
-                className="w-full rounded-lg border border-[var(--glass-border)] bg-black/30 px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-color)]"
+                placeholder="片源名称（选填，留空将自动命名）"
+                className="ui-input w-full px-3.5 py-2 text-xs"
               />
 
               {mode === 'url' ? (
@@ -203,16 +203,16 @@ export function SubscriptionModal({ onClose }: SubscriptionModalProps) {
                   type="text"
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
-                  placeholder="https://.../anime-rules.json"
-                  className="w-full rounded-lg border border-[var(--glass-border)] bg-black/30 px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-color)]"
+                  placeholder="粘贴在线片源订阅地址（https://...）"
+                  className="ui-input w-full px-3.5 py-2 text-xs"
                 />
               ) : (
                 <textarea
                   rows={6}
                   value={rawJson}
                   onChange={(e) => setRawJson(e.target.value)}
-                  placeholder="粘贴符合 Kohaku 规则格式的 JSON 数组或 { name, sources: [...] }"
-                  className="w-full rounded-lg border border-[var(--glass-border)] bg-black/30 p-3 font-mono text-[11px] text-[var(--text-primary)] outline-none focus:border-[var(--accent-color)]"
+                  placeholder="在此粘贴片源配置文本"
+                  className="ui-input w-full p-3.5 font-mono text-[11px]"
                 />
               )}
 
@@ -221,51 +221,51 @@ export function SubscriptionModal({ onClose }: SubscriptionModalProps) {
                   type="button"
                   disabled={submitting}
                   onClick={() => void handleAdd()}
-                  className="flex items-center gap-1.5 rounded-lg bg-[var(--accent-color)] px-4 py-2 text-xs font-medium text-white transition hover:brightness-110 disabled:opacity-50"
+                  className="accent-btn flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-xs"
                 >
                   {submitting ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <Plus className="h-3.5 w-3.5" />
                   )}
-                  添加规则订阅
+                  添加片源
                 </button>
               </div>
             </div>
           </div>
 
-          {/* 已有订阅列表 */}
+          {/* 已有片源订阅列表 */}
           <div className="space-y-3">
-            <h3 className="text-xs font-semibold tracking-wider text-[var(--text-muted)] uppercase">
-              已配置订阅 ({subscriptions.length})
+            <h3 className="text-xs font-semibold text-[var(--text-muted)]">
+              已添加的片源 ({subscriptions.length})
             </h3>
 
             {isLoading ? (
-              <div className="py-6 text-center text-xs text-[var(--text-muted)]">
+              <div className="py-8 text-center text-xs text-[var(--text-muted)]">
                 加载中...
               </div>
             ) : subscriptions.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[var(--glass-border)] p-6 text-center text-xs text-[var(--text-muted)]">
-                暂无外部规则订阅。你可以通过上方添加远端 JSON URL，或粘贴本地 JSON 规则。
+              <div className="rounded-xl border border-dashed border-[var(--glass-border-strong)] p-8 text-center text-xs text-[var(--text-muted)]">
+                还没有添加自定义在线片源。平时可直接使用内置字幕组片源，需要扩展站点时再从上方添加。
               </div>
             ) : (
               subscriptions.map((sub) => (
                 <div
                   key={sub.id}
-                  className="rounded-xl border border-[var(--glass-border)] bg-black/15 p-4"
+                  className="glass-subtle p-4"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
                           {sub.name}
                         </span>
-                        <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
-                          {sub.sourceCount} 个源
+                        <span className="rounded-md bg-[var(--surface-chip)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                          {sub.sourceCount} 条线路
                         </span>
                       </div>
-                      <p className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
-                        {sub.url} · 更新于{' '}
+                      <p className="mt-1 truncate text-[11px] text-[var(--text-muted)]">
+                        {sub.url.startsWith('local://') ? '本地导入配置' : sub.url} · 更新于{' '}
                         {new Date(sub.updatedAt).toLocaleString()}
                       </p>
                     </div>
@@ -288,33 +288,33 @@ export function SubscriptionModal({ onClose }: SubscriptionModalProps) {
                           type="button"
                           disabled={refreshingId === sub.id}
                           onClick={() => void handleRefresh(sub.id)}
-                          className="flex items-center gap-1 rounded-lg border border-[var(--glass-border)] px-2.5 py-1 text-xs text-[var(--text-primary)] hover:border-[var(--accent-color)] disabled:opacity-50"
+                          className="ui-btn-secondary flex cursor-pointer items-center gap-1 rounded-xl px-3 py-1.5 text-xs disabled:opacity-50"
                         >
                           <RefreshCw
                             className={`h-3 w-3 ${refreshingId === sub.id ? 'animate-spin' : ''}`}
                           />
-                          热更新
+                          更新片源
                         </button>
                       )}
 
                       <button
                         type="button"
                         onClick={() => void handleDeleteSub(sub.id)}
-                        className="rounded-lg p-1.5 text-rose-400 hover:bg-rose-500/15"
-                        title="删除订阅"
+                        className="cursor-pointer rounded-xl p-2 text-[var(--danger-text)] transition hover:bg-[var(--danger-bg)]"
+                        title="移除片源"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
 
-                  {/* 子数据源独立偏好 */}
+                  {/* 子线路独立开关与优先级 */}
                   {sub.sources.length > 0 && (
-                    <div className="mt-3 grid grid-cols-1 gap-2 border-t border-[var(--glass-border)] pt-3 sm:grid-cols-2">
+                    <div className="mt-3.5 grid grid-cols-1 gap-2 border-t border-[var(--glass-border)] pt-3.5 sm:grid-cols-2">
                       {sub.sources.map((src) => (
                         <div
                           key={src.rule.id}
-                          className="flex items-center justify-between gap-2 rounded-lg bg-black/20 px-3 py-2 text-xs"
+                          className="flex items-center justify-between gap-2 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-input)] px-3 py-2 text-xs"
                         >
                           <label className="flex min-w-0 cursor-pointer items-center gap-2">
                             <input
@@ -332,9 +332,9 @@ export function SubscriptionModal({ onClose }: SubscriptionModalProps) {
                             </span>
                           </label>
 
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[10px] text-[var(--text-muted)]">
-                              Tier
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <span className="text-[11px] text-[var(--text-muted)]">
+                              优先级
                             </span>
                             <input
                               type="number"
@@ -347,7 +347,8 @@ export function SubscriptionModal({ onClose }: SubscriptionModalProps) {
                                   customTier: Number.isNaN(val) ? null : val
                                 })
                               }}
-                              className="w-12 rounded border border-[var(--glass-border)] bg-black/35 px-1.5 py-0.5 text-center text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-color)]"
+                              className="ui-input w-14 px-2 py-1 text-center text-xs"
+                              title="数字越小越靠前展示"
                             />
                           </div>
                         </div>
@@ -360,6 +361,6 @@ export function SubscriptionModal({ onClose }: SubscriptionModalProps) {
           </div>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   )
 }

@@ -98,12 +98,25 @@ export const IPC_CHANNELS = {
   ANIME_BT_CACHE_STATS: 'anime:bt-cache-stats',
   ANIME_BT_STATUS_CHANGED: 'anime:bt-status-changed',
 
+  // 内置 BT 批量下载任务管理
+  ANIME_BT_DOWNLOAD_ENQUEUE: 'anime:bt-download-enqueue',
+  ANIME_BT_DOWNLOAD_LIST: 'anime:bt-download-list',
+  ANIME_BT_DOWNLOAD_CANCEL: 'anime:bt-download-cancel',
+  ANIME_BT_DOWNLOAD_RETRY: 'anime:bt-download-retry',
+  ANIME_BT_DOWNLOAD_REMOVE: 'anime:bt-download-remove',
+  ANIME_BT_DOWNLOAD_CLEAR_FINISHED: 'anime:bt-download-clear-finished',
+  ANIME_BT_DOWNLOAD_DEFAULT_DIR: 'anime:bt-download-default-dir',
+  ANIME_BT_DOWNLOADS_CHANGED: 'anime:bt-downloads-changed',
+
   // 播放器防盗链 Header 代理、弹幕、历史与外部 MPV
   PLAYER_SET_STREAM_HEADERS: 'player:set-stream-headers',
   PLAYER_CLEAR_STREAM_HEADERS: 'player:clear-stream-headers',
   PLAYER_SEARCH_DANMAKU: 'player:search-danmaku',
   PLAYER_GET_DANMAKU: 'player:get-danmaku',
+  PLAYER_DANMAKU_CACHE_STATS: 'player:danmaku-cache-stats',
+  PLAYER_DANMAKU_CLEAR_CACHE: 'player:danmaku-clear-cache',
   PLAYER_LIST_HISTORY: 'player:list-history',
+  PLAYER_LIST_WATCH_SUMMARIES: 'player:list-watch-summaries',
   PLAYER_SAVE_PROGRESS: 'player:save-progress',
   PLAYER_LAUNCH_MPV: 'player:launch-mpv',
   PLAYER_STOP_MPV: 'player:stop-mpv',

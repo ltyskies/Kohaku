@@ -20,13 +20,20 @@ declare module 'torrent-stream' {
     wires: Array<{ peerChoking?: boolean }>
   }
 
+  export interface TorrentStreamBitfield {
+    get: (index: number) => boolean
+  }
+
   export interface TorrentStreamEngine extends EventEmitter {
     files: TorrentStreamFile[]
     swarm: TorrentStreamSwarm
+    bitfield?: TorrentStreamBitfield | null
     torrent?: {
       infoHash?: string
       name?: string
       pieceLength?: number
+      length?: number
+      pieces?: string[]
     }
     destroy: (cb?: () => void) => void
     remove: (keepPieces: boolean, cb?: () => void) => void

@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   Check,
   Copy,
   Download,
   ExternalLink,
   Filter,
+  Flame,
   Loader2,
   Magnet,
   Play,
@@ -12,20 +13,28 @@ import {
   Search
 } from 'lucide-react'
 import { useAppStore } from '@renderer/stores/useAppStore'
-import { usePlayerStore } from '@renderer/stores/usePlayerStore'
 import type {
-  AnimeWatchHistoryRecord,
-  BgmAnimeSubject,
   BgmEpisode,
   BtResourceItem,
   BtSourceId
 } from '@shared/types'
 
 interface BtSourcePanelProps {
-  subject: BgmAnimeSubject
-  selectedEp: BgmEpisode | null
-  historyByEp: Map<number, AnimeWatchHistoryRecord>
-  onCloseDrawer: () => void
+  episodes: BgmEpisode[]
+  filterEp: BgmEpisode | null
+  onSelectFilterEp: (ep: BgmEpisode | null) => void
+  items: BtResourceItem[]
+  errors: string[]
+  searching: boolean
+  hasSearched: boolean
+  queryText: string
+  onQueryTextChange: (val: string) => void
+  enabledSources: BtSourceId[]
+  onToggleSource: (id: BtSourceId) => void
+  onRunSearch: (kw: string, sources: BtSourceId[]) => void
+  startingItemId: string | null
+  busy: boolean
+  onPlayItem: (item: BtResourceItem) => void
 }
 
 const ALL_BT_SOURCES: Array<{ id: BtSourceId; label: string }> = [
@@ -36,78 +45,34 @@ const ALL_BT_SOURCES: Array<{ id: BtSourceId; label: string }> = [
 ]
 
 export function BtSourcePanel({
-  subject,
-  selectedEp,
-  historyByEp,
-  onCloseDrawer
+  episodes,
+  filterEp,
+  onSelectFilterEp,
+  items,
+  errors,
+  searching,
+  hasSearched,
+  queryText,
+  onQueryTextChange,
+  enabledSources,
+  onToggleSource,
+  onRunSearch,
+  startingItemId,
+  busy,
+  onPlayItem
 }: BtSourcePanelProps) {
   const pushToast = useAppStore((s) => s.pushToast)
-  const openInPlayer = usePlayerStore((s) => s.openInPlayer)
 
-  const [queryText, setQueryText] = useState(subject.nameCn || subject.name)
-  const [enabledSources, setEnabledSources] = useState<BtSourceId[]>([
-    'mikan',
-    'dmhy',
-    'acgrip',
-    'nyaa'
-  ])
-  const [searching, setSearching] = useState(false)
-  const [hasSearched, setHasSearched] = useState(false)
-  const [items, setItems] = useState<BtResourceItem[]>([])
-  const [errors, setErrors] = useState<string[]>([])
-
-  // 多维筛选状态
-  const [onlyCurrentEp, setOnlyCurrentEp] = useState(true)
   const [selectedSubgroup, setSelectedSubgroup] = useState<string>('ALL')
   const [selectedResolution, setSelectedResolution] = useState<string>('ALL')
   const [selectedLang, setSelectedLang] = useState<string>('ALL')
-
-  const [startingId, setStartingId] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
 
-  const runSearch = async (kw: string, sources: BtSourceId[]) => {
-    const trimmed = kw.trim()
-    if (!trimmed || sources.length === 0) return
-    setSearching(true)
-    setErrors([])
-    try {
-      const res = await window.api.anime.searchBtResources({
-        keyword: trimmed,
-        altKeyword: subject.name && subject.name !== trimmed ? subject.name : undefined,
-        episodeSort: selectedEp?.type === 0 ? selectedEp.sort : null,
-        sources
-      })
-      setItems(res.items)
-      setErrors(res.errors.map((e) => `${e.sourceName}: ${e.message}`))
-      setHasSearched(true)
-      setSelectedSubgroup('ALL')
-      setSelectedResolution('ALL')
-      setSelectedLang('ALL')
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : '检索公开字幕组源失败', 'error')
-    } finally {
-      setSearching(false)
-    }
-  }
+  const mainEpisodes = useMemo(
+    () => episodes.filter((e) => e.type === 0),
+    [episodes]
+  )
 
-  // 打开番剧详情时自动聚合搜索一次
-  useEffect(() => {
-    const defaultKw = subject.nameCn || subject.name
-    setQueryText(defaultKw)
-    void runSearch(defaultKw, ['mikan', 'dmhy', 'acgrip', 'nyaa'])
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [subject.id])
-
-  const toggleSource = (id: BtSourceId) => {
-    setEnabledSources((prev) => {
-      if (prev.includes(id)) {
-        return prev.length > 1 ? prev.filter((x) => x !== id) : prev
-      }
-      return [...prev, id]
-    })
-  }
-
-  // 动态提取筛选项
   const subgroups = useMemo(() => {
     const counts = new Map<string, number>()
     for (const it of items) {
@@ -135,7 +100,7 @@ export function BtSourcePanel({
     return Array.from(set)
   }, [items])
 
-  const targetEpSort = selectedEp?.type === 0 ? selectedEp.sort : null
+  const targetEpSort = filterEp?.type === 0 ? filterEp.sort : null
 
   const epMatchedCount = useMemo(() => {
     if (targetEpSort === null) return 0
@@ -144,7 +109,7 @@ export function BtSourcePanel({
 
   const filteredItems = useMemo(() => {
     return items.filter((it) => {
-      if (onlyCurrentEp && targetEpSort !== null && epMatchedCount > 0) {
+      if (targetEpSort !== null && epMatchedCount > 0) {
         if (it.episodeSort !== targetEpSort && !it.isCollection) return false
       }
       if (selectedSubgroup !== 'ALL' && it.subgroup !== selectedSubgroup) return false
@@ -154,7 +119,6 @@ export function BtSourcePanel({
     })
   }, [
     items,
-    onlyCurrentEp,
     targetEpSort,
     epMatchedCount,
     selectedSubgroup,
@@ -162,81 +126,38 @@ export function BtSourcePanel({
     selectedLang
   ])
 
-  const handleStartStream = async (item: BtResourceItem) => {
-    // 优先用 .torrent 直链（秒拿元数据），其次磁力链接
-    const targetUrl = item.torrentUrl || item.magnetUrl
-    if (!targetUrl) {
-      pushToast('该条目缺少可用的种子或磁力链接', 'error')
-      return
-    }
-
-    setStartingId(item.id)
-    try {
-      const result = await window.api.anime.startBtStream({
-        magnetOrTorrentUrl: targetUrl,
-        title: item.title,
-        preferredEpisodeSort: targetEpSort ?? item.episodeSort ?? null
-      })
-
-      const savedHistory = selectedEp ? historyByEp.get(selectedEp.id) : undefined
-      const title = subject.nameCn || subject.name
-      const epTitle = selectedEp
-        ? `第 ${selectedEp.sort} 话 ${selectedEp.nameCn || ''}`.trim()
-        : item.episodeSort !== null
-          ? `第 ${item.episodeSort} 话`
-          : result.fileName
-
-      openInPlayer({
-        title,
-        episodeTitle: epTitle,
-        url: result.streamUrl,
-        isHls: false,
-        bangumiSubjectId: subject.id,
-        episodeId: selectedEp?.id,
-        episodeSort: selectedEp?.sort ?? item.episodeSort ?? undefined,
-        sourceId: `bt:${item.sourceId}`,
-        channelName: item.subgroup ?? item.sourceName,
-        startPositionSec: savedHistory?.positionSec ?? 0,
-        btSessionId: result.sessionId,
-        btMagnetUrl: result.magnetUrl ?? item.magnetUrl,
-        btCacheDir: result.cacheDir,
-        btFileName: result.fileName
-      })
-
-      pushToast(`已建立 BT 流：${result.fileName}`, 'success')
-      onCloseDrawer()
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : '启动 BT 流失败', 'error')
-    } finally {
-      setStartingId(null)
-    }
+  const handleTriggerSearch = () => {
+    setSelectedSubgroup('ALL')
+    setSelectedResolution('ALL')
+    setSelectedLang('ALL')
+    onRunSearch(queryText, enabledSources)
   }
 
   const handleCopyMagnet = async (item: BtResourceItem) => {
     const text = item.magnetUrl || item.torrentUrl
     if (!text) {
-      pushToast('没有可复制的磁力或种子链接', 'error')
+      pushToast('没有可复制的分享链接', 'error')
       return
     }
     try {
       await navigator.clipboard.writeText(text)
       setCopiedId(item.id)
       pushToast(
-        item.magnetUrl ? '已复制磁力链接到剪贴板' : '已复制种子链接到剪贴板',
+        item.magnetUrl ? '已复制磁力链接' : '已复制种子链接',
         'success'
       )
       setTimeout(() => {
         setCopiedId((cur) => (cur === item.id ? null : cur))
       }, 1800)
     } catch {
-      pushToast('写入剪贴板失败', 'error')
+      pushToast('复制失败，请稍后重试', 'error')
     }
   }
 
   return (
-    <div className="space-y-3">
-      {/* 搜索栏与公开源开关 */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="space-y-4">
+      {/* 搜索与片源站选择 */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-1.5">
           {ALL_BT_SOURCES.map((src) => {
             const active = enabledSources.includes(src.id)
@@ -244,11 +165,9 @@ export function BtSourcePanel({
               <button
                 key={src.id}
                 type="button"
-                onClick={() => toggleSource(src.id)}
-                className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
-                  active
-                    ? 'bg-[var(--accent-color)] text-white'
-                    : 'bg-white/5 text-[var(--text-muted)] hover:bg-white/10'
+                onClick={() => onToggleSource(src.id)}
+                className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                  active ? 'accent-pill' : 'ui-btn-secondary'
                 }`}
               >
                 {src.label}
@@ -257,77 +176,84 @@ export function BtSourcePanel({
           })}
         </div>
 
-        <button
-          type="button"
-          disabled={searching}
-          onClick={() => void runSearch(queryText, enabledSources)}
-          className="flex items-center gap-1 rounded-md border border-[var(--glass-border)] bg-white/5 px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-white/10 disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3 w-3 ${searching ? 'animate-spin' : ''}`} />
-          刷新源
-        </button>
+        <div className="flex flex-1 items-center gap-2 lg:max-w-md">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+            <input
+              type="text"
+              value={queryText}
+              onChange={(e) => onQueryTextChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleTriggerSearch()
+              }}
+              placeholder="输入番剧名搜索片源..."
+              className="ui-input w-full py-2 pr-3 pl-9 text-xs"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={searching}
+            onClick={handleTriggerSearch}
+            className="accent-btn flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-xs"
+          >
+            {searching ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="h-3.5 w-3.5" />
+            )}
+            搜索片源
+          </button>
+        </div>
       </div>
 
-      <div className="flex gap-2">
-        <input
-          type="text"
-          value={queryText}
-          onChange={(e) => setQueryText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') void runSearch(queryText, enabledSources)
-          }}
-          placeholder="输入番剧名搜索 Mikan / DMHY / ACG.RIP / Nyaa..."
-          className="flex-1 rounded-lg border border-[var(--glass-border)] bg-black/30 px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-color)]"
-        />
-        <button
-          type="button"
-          disabled={searching}
-          onClick={() => void runSearch(queryText, enabledSources)}
-          className="flex items-center gap-1.5 rounded-lg bg-[var(--accent-color)] px-4 py-2 text-xs font-medium text-white hover:brightness-110 disabled:opacity-50"
-        >
-          {searching ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Search className="h-3.5 w-3.5" />
-          )}
-          搜索字幕组源
-        </button>
-      </div>
-
-      {/* 多维筛选条 */}
+      {/* 清晰分组的筛选条 */}
       {items.length > 0 && (
-        <div className="space-y-2 rounded-lg border border-[var(--glass-border)] bg-black/20 p-2.5">
-          <div className="flex flex-wrap items-center gap-2 text-[11px]">
-            <span className="flex items-center gap-1 text-[var(--text-muted)]">
-              <Filter className="h-3 w-3" />
-              筛选:
+        <div className="glass-subtle space-y-2.5 p-3.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+              <Filter className="h-3.5 w-3.5" />
+              筛选
             </span>
 
-            {targetEpSort !== null && (
-              <button
-                type="button"
-                onClick={() => setOnlyCurrentEp((v) => !v)}
-                className={`rounded-md px-2 py-0.5 transition ${
-                  onlyCurrentEp && epMatchedCount > 0
-                    ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
-                    : 'bg-white/5 text-[var(--text-secondary)] hover:bg-white/10'
-                }`}
+            {mainEpisodes.length > 0 && (
+              <select
+                value={filterEp ? String(filterEp.id) : 'ALL'}
+                onChange={(e) => {
+                  if (e.target.value === 'ALL') {
+                    onSelectFilterEp(null)
+                  } else {
+                    const found = mainEpisodes.find(
+                      (ep) => String(ep.id) === e.target.value
+                    )
+                    onSelectFilterEp(found ?? null)
+                  }
+                }}
+                className="ui-input px-2.5 py-1 text-xs"
               >
-                {epMatchedCount > 0
-                  ? `仅看第 ${targetEpSort} 话/合集 (${epMatchedCount})`
-                  : `第 ${targetEpSort} 话暂无精确匹配，显示全部`}
-              </button>
+                <option value="ALL">全部集数 ({items.length})</option>
+                {mainEpisodes.map((ep) => (
+                  <option key={ep.id} value={String(ep.id)}>
+                    仅看第 {ep.sort} 集
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {targetEpSort !== null && epMatchedCount === 0 && (
+              <span className="text-[11px] text-[var(--text-muted)]">
+                第 {targetEpSort} 集暂无精确匹配，已显示全部
+              </span>
             )}
 
             {resolutions.length > 0 && (
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1 border-l border-[var(--glass-border)] pl-2">
                 <button
                   type="button"
                   onClick={() => setSelectedResolution('ALL')}
-                  className={`rounded px-1.5 py-0.5 ${
+                  className={`cursor-pointer rounded-md px-2 py-0.5 text-xs transition ${
                     selectedResolution === 'ALL'
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent-color)]'
-                      : 'text-[var(--text-muted)] hover:bg-white/5'
+                      ? 'accent-pill font-medium'
+                      : 'text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   全部画质
@@ -337,10 +263,10 @@ export function BtSourcePanel({
                     key={r}
                     type="button"
                     onClick={() => setSelectedResolution(r)}
-                    className={`rounded px-1.5 py-0.5 ${
+                    className={`cursor-pointer rounded-md px-2 py-0.5 text-xs transition ${
                       selectedResolution === r
-                        ? 'bg-[var(--accent-color)] text-white'
-                        : 'bg-white/5 text-[var(--text-secondary)] hover:bg-white/10'
+                        ? 'accent-btn'
+                        : 'bg-[var(--surface-chip)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'
                     }`}
                   >
                     {r}
@@ -350,27 +276,27 @@ export function BtSourcePanel({
             )}
 
             {languages.length > 0 && (
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1 border-l border-[var(--glass-border)] pl-2">
                 <button
                   type="button"
                   onClick={() => setSelectedLang('ALL')}
-                  className={`rounded px-1.5 py-0.5 ${
+                  className={`cursor-pointer rounded-md px-2 py-0.5 text-xs transition ${
                     selectedLang === 'ALL'
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent-color)]'
-                      : 'text-[var(--text-muted)] hover:bg-white/5'
+                      ? 'accent-pill font-medium'
+                      : 'text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  全部字幕
+                  全部语言
                 </button>
                 {languages.map((lang) => (
                   <button
                     key={lang}
                     type="button"
                     onClick={() => setSelectedLang(lang)}
-                    className={`rounded px-1.5 py-0.5 ${
+                    className={`cursor-pointer rounded-md px-2 py-0.5 text-xs transition ${
                       selectedLang === lang
-                        ? 'bg-[var(--accent-color)] text-white'
-                        : 'bg-white/5 text-[var(--text-secondary)] hover:bg-white/10'
+                        ? 'accent-btn'
+                        : 'bg-[var(--surface-chip)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'
                     }`}
                   >
                     {lang}
@@ -381,15 +307,15 @@ export function BtSourcePanel({
           </div>
 
           {subgroups.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1 text-[11px]">
-              <span className="mr-1 text-[var(--text-muted)]">字幕组:</span>
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--glass-border)] pt-2.5 text-xs">
+              <span className="mr-0.5 text-[var(--text-muted)]">字幕组</span>
               <button
                 type="button"
                 onClick={() => setSelectedSubgroup('ALL')}
-                className={`rounded px-2 py-0.5 ${
+                className={`cursor-pointer rounded-md px-2 py-0.5 text-xs transition ${
                   selectedSubgroup === 'ALL'
-                    ? 'bg-[var(--accent-color)] text-white'
-                    : 'bg-white/5 text-[var(--text-secondary)] hover:bg-white/10'
+                    ? 'accent-btn'
+                    : 'bg-[var(--surface-chip)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'
                 }`}
               >
                 全部 ({items.length})
@@ -399,10 +325,10 @@ export function BtSourcePanel({
                   key={sg}
                   type="button"
                   onClick={() => setSelectedSubgroup(sg)}
-                  className={`rounded px-2 py-0.5 ${
+                  className={`cursor-pointer rounded-md px-2 py-0.5 text-xs transition ${
                     selectedSubgroup === sg
-                      ? 'bg-[var(--accent-color)] text-white'
-                      : 'bg-white/5 text-[var(--text-secondary)] hover:bg-white/10'
+                      ? 'accent-btn'
+                      : 'bg-[var(--surface-chip)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'
                   }`}
                 >
                   {sg}
@@ -414,8 +340,10 @@ export function BtSourcePanel({
       )}
 
       {errors.length > 0 && (
-        <div className="space-y-0.5 rounded-lg bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
-          <div>部分数据源暂不可达（如网络受限可在设置中配置代理）：</div>
+        <div className="ui-badge-warning space-y-1 rounded-xl px-4 py-3 text-xs">
+          <div className="font-medium">
+            部分片源站暂时无法连接（如遇网络限制，可在「设置 → 外部工具与代理」中开启网络代理）：
+          </div>
           {errors.map((err, i) => (
             <div key={i} className="opacity-85">
               · {err}
@@ -425,101 +353,112 @@ export function BtSourcePanel({
       )}
 
       {searching && items.length === 0 && (
-        <div className="flex items-center justify-center gap-2 py-10 text-xs text-[var(--text-muted)]">
+        <div className="flex items-center justify-center gap-2 py-12 text-xs text-[var(--text-muted)]">
           <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-color)]" />
-          正在并行检索蜜柑计划 / 动漫花园 / ACG.RIP / Nyaa...
+          正在搜索可用字幕组片源...
         </div>
       )}
 
       {!searching && hasSearched && filteredItems.length === 0 && (
-        <div className="rounded-lg border border-dashed border-[var(--glass-border)] py-8 text-center text-xs text-[var(--text-muted)]">
-          未找到符合当前筛选条件的字幕组资源，可尝试简化搜索关键词或关闭集数筛选。
+        <div className="rounded-xl border border-dashed border-[var(--glass-border-strong)] py-10 text-center text-xs text-[var(--text-muted)]">
+          暂无符合筛选条件的片源，可以尝试精简番剧关键词或切换筛选条件。
         </div>
       )}
 
-      {/* 资源结果列表 */}
+      {/* 片源列表 */}
       {filteredItems.length > 0 && (
-        <div className="max-h-[380px] space-y-2 overflow-y-auto pr-1">
+        <div className="max-h-[520px] space-y-2.5 overflow-y-auto pr-1">
           {filteredItems.slice(0, 50).map((item) => {
-            const isStarting = startingId === item.id
+            const isStarting = startingItemId === item.id
             const isCopied = copiedId === item.id
+            const canPlay = Boolean(item.torrentUrl || item.magnetUrl)
+            const canCopy = Boolean(item.magnetUrl || item.torrentUrl)
+            const canDownload = Boolean(item.torrentUrl)
+            const canOpenPage = Boolean(item.pageUrl)
 
             return (
               <div
                 key={item.id}
-                className="flex flex-col gap-2 rounded-lg border border-[var(--glass-border)] bg-black/25 p-3 transition hover:border-[var(--accent-color)]/60 sm:flex-row sm:items-center sm:justify-between"
+                className="flex items-center justify-between gap-4 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-subtle)] px-4 py-3.5 transition hover:border-[var(--accent-border)] hover:bg-[var(--surface-hover)]"
               >
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                    <span className="rounded bg-white/10 px-1.5 py-0.5 font-medium text-[var(--text-secondary)]">
+                <div className="min-w-0 flex-1 space-y-1.5 overflow-hidden">
+                  <div className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11px]">
+                    <span
+                      title={item.sourceName}
+                      className="min-w-[52px] max-w-[136px] shrink truncate rounded-md bg-[var(--surface-chip)] px-2 py-0.5 font-medium text-[var(--text-secondary)]"
+                    >
                       {item.sourceName}
                     </span>
                     {item.subgroup && (
-                      <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-medium text-[var(--accent-color)]">
+                      <span
+                        title={item.subgroup}
+                        className="accent-pill min-w-0 max-w-[180px] shrink truncate rounded-md px-2 py-0.5 font-medium"
+                      >
                         {item.subgroup}
                       </span>
                     )}
                     {item.episodeSort !== null && (
-                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-medium text-emerald-300">
-                        第 {item.episodeSort} 话
+                      <span className="ui-badge-success shrink-0 rounded-md px-2 py-0.5 font-medium">
+                        第 {item.episodeSort} 集
                       </span>
                     )}
                     {item.isCollection && (
-                      <span className="rounded bg-sky-500/20 px-1.5 py-0.5 font-medium text-sky-300">
+                      <span className="accent-pill shrink-0 rounded-md px-2 py-0.5 font-medium">
                         合集
                       </span>
                     )}
                     {item.resolution && (
-                      <span className="rounded bg-white/10 px-1.5 py-0.5 text-[var(--text-primary)]">
+                      <span className="shrink-0 rounded-md bg-[var(--surface-chip)] px-2 py-0.5 font-medium text-[var(--text-primary)]">
                         {item.resolution}
                       </span>
                     )}
                     {item.subtitleLang && (
-                      <span className="rounded bg-white/10 px-1.5 py-0.5 text-[var(--text-secondary)]">
+                      <span className="shrink-0 rounded-md bg-[var(--surface-chip)] px-2 py-0.5 text-[var(--text-secondary)]">
                         {item.subtitleLang}
                       </span>
                     )}
                     {item.formatHint === 'mp4' && (
-                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300">
-                        MP4 · 内置推荐
-                      </span>
-                    )}
-                    {item.formatHint === 'mkv' && (
-                      <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-purple-300">
-                        MKV
+                      <span className="ui-badge-success shrink-0 rounded-md px-2 py-0.5 font-medium">
+                        推荐直放
                       </span>
                     )}
                     {item.sizeText && (
-                      <span className="text-[var(--text-muted)]">{item.sizeText}</span>
+                      <span className="shrink-0 text-[var(--text-muted)]">
+                        {item.sizeText}
+                      </span>
                     )}
-                    {item.seeders !== null && (
-                      <span className="text-emerald-300">做种 {item.seeders}</span>
+                    {item.seeders !== null && item.seeders > 0 && (
+                      <span className="inline-flex shrink-0 items-center gap-0.5 text-[var(--success-text)]">
+                        <Flame className="h-3 w-3" />
+                        {item.seeders}
+                      </span>
                     )}
                   </div>
 
                   <div
-                    className="line-clamp-2 text-xs font-medium text-[var(--text-primary)]"
+                    className="truncate text-xs leading-relaxed font-medium text-[var(--text-primary)]"
                     title={item.title}
                   >
                     {item.title}
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
                   <button
                     type="button"
-                    disabled={Boolean(startingId)}
-                    onClick={() => void handleStartStream(item)}
-                    className="flex items-center gap-1.5 rounded-lg bg-[var(--accent-color)] px-3 py-1.5 text-xs font-medium text-white hover:brightness-110 disabled:opacity-50"
+                    disabled={busy || !canPlay}
+                    onClick={() => onPlayItem(item)}
+                    title={canPlay ? '立即播放' : '该片源暂无可用播放地址'}
+                    className="accent-btn flex h-8 min-w-[78px] shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-xs"
                   >
                     {isStarting ? (
                       <>
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        解析中...
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                        准备中
                       </>
                     ) : (
                       <>
-                        <Play className="h-3.5 w-3.5" />
+                        <Play className="h-3.5 w-3.5 shrink-0 fill-current" />
                         播放
                       </>
                     )}
@@ -527,12 +466,19 @@ export function BtSourcePanel({
 
                   <button
                     type="button"
+                    disabled={!canCopy}
                     onClick={() => void handleCopyMagnet(item)}
-                    title={item.magnetUrl ? '复制磁力链接' : '复制种子链接'}
-                    className="flex items-center gap-1 rounded-lg border border-[var(--glass-border)] bg-white/5 px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-white/10 hover:text-[var(--text-primary)]"
+                    title={
+                      !canCopy
+                        ? '该片源暂无可复制的链接'
+                        : item.magnetUrl
+                          ? '复制磁力链接'
+                          : '复制种子链接'
+                    }
+                    className="ui-btn-secondary flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xl px-2.5 text-xs"
                   >
                     {isCopied ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      <Check className="h-3.5 w-3.5 text-[var(--success-text)]" />
                     ) : (
                       <Magnet className="h-3.5 w-3.5" />
                     )}
@@ -541,40 +487,28 @@ export function BtSourcePanel({
 
                   <button
                     type="button"
-                    disabled={!item.torrentUrl}
+                    disabled={!canDownload}
                     onClick={() => {
                       if (item.torrentUrl) {
                         void window.api.shell.openExternal(item.torrentUrl)
                       }
                     }}
-                    title={
-                      item.torrentUrl
-                        ? '下载 .torrent 种子文件'
-                        : '该源未提供 .torrent 文件下载（请复制磁力链接）'
-                    }
-                    className={`rounded-lg border border-[var(--glass-border)] bg-white/5 p-1.5 transition ${
-                      item.torrentUrl
-                        ? 'text-[var(--text-secondary)] hover:bg-white/10 hover:text-[var(--text-primary)] cursor-pointer'
-                        : 'cursor-not-allowed text-[var(--text-muted)] opacity-35'
-                    }`}
+                    title={canDownload ? '下载种子文件' : '该片源暂不提供种子文件下载'}
+                    className="ui-btn-secondary flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl"
                   >
                     <Download className="h-3.5 w-3.5" />
                   </button>
 
                   <button
                     type="button"
-                    disabled={!item.pageUrl}
+                    disabled={!canOpenPage}
                     onClick={() => {
                       if (item.pageUrl) {
                         void window.api.shell.openExternal(item.pageUrl)
                       }
                     }}
-                    title={item.pageUrl ? '在浏览器打开发布页' : '该源未提供发布页链接'}
-                    className={`rounded-lg border border-[var(--glass-border)] bg-white/5 p-1.5 transition ${
-                      item.pageUrl
-                        ? 'text-[var(--text-secondary)] hover:bg-white/10 hover:text-[var(--text-primary)] cursor-pointer'
-                        : 'cursor-not-allowed text-[var(--text-muted)] opacity-35'
-                    }`}
+                    title={canOpenPage ? '在浏览器中查看发布页' : '该片源暂无发布页链接'}
+                    className="ui-btn-secondary flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
                   </button>

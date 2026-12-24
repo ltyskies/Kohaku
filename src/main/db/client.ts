@@ -159,7 +159,7 @@ export async function restoreDatabase(sourcePath: string): Promise<{ autoBackupP
     closeSync(fd)
   }
   if (headerBuf.toString('utf8', 0, 15) !== 'SQLite format 3') {
-    throw new Error('所选文件不是有效的 SQLite 数据库文件')
+    throw new Error('所选文件不是有效的数据备份文件')
   }
 
   const dbPath = getDbPath()

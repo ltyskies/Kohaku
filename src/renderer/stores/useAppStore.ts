@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import {
+  DEFAULT_DANMAKU_CONFIG,
   DEFAULT_GENERAL_CONFIG,
   DEFAULT_PROXY_CONFIG,
   DEFAULT_THEME_CONFIG,
@@ -7,6 +8,7 @@ import {
   type AppInfo,
   type AppSettingsBundle,
   type BgmUserProfile,
+  type DanmakuConfig,
   type GeneralConfig,
   type ProxyConfig,
   type SecretKey,
@@ -16,8 +18,10 @@ import {
   type AppToolsConfig
 } from '@shared/types'
 import { applyThemeToDocument } from '@renderer/theme/apply-theme'
+import { formatUserError } from '@shared/utils/error-message'
 
-export type NavPage = 'dashboard' | 'galgame' | 'anime' | 'player' | 'settings'
+export type NavPage = 'dashboard' | 'galgame' | 'anime' | 'settings'
+export type SettingsTab = 'theme' | 'accounts' | 'danmaku' | 'tools' | 'data'
 
 export interface ToastItem {
   id: string
@@ -34,16 +38,20 @@ interface AppState {
   tools: AppToolsConfig
   proxy: ProxyConfig
   general: GeneralConfig
+  danmaku: DanmakuConfig
   secrets: SecretStatusMap
   bgmProfile: BgmUserProfile | null
   bgmLoggingIn: boolean
   toasts: ToastItem[]
   pendingAnimeSubjectId: number | null
+  pendingSettingsTab: SettingsTab | null
 
   hydrate: () => Promise<void>
   setActivePage: (page: NavPage) => void
   openAnimeSubject: (subjectId: number) => void
   clearPendingAnimeSubject: () => void
+  openSettingsTab: (tab: SettingsTab) => void
+  clearPendingSettingsTab: () => void
 
   updateTheme: (patch: Partial<ThemeConfig>, persist?: boolean) => Promise<void>
   applyPreset: (preset: ThemePreset) => Promise<void>
@@ -54,6 +62,7 @@ interface AppState {
   updateTools: (patch: Partial<AppToolsConfig>) => Promise<void>
   updateProxy: (patch: Partial<ProxyConfig>) => Promise<void>
   updateGeneral: (patch: Partial<GeneralConfig>) => Promise<void>
+  updateDanmaku: (patch: Partial<DanmakuConfig>, immediate?: boolean) => Promise<void>
   toggleNsfwSafeMode: () => Promise<void>
 
   saveSecret: (key: SecretKey, value: string) => Promise<void>
@@ -73,6 +82,7 @@ const EMPTY_SECRETS: SecretStatusMap = {
 }
 
 let themePersistTimer: ReturnType<typeof setTimeout> | null = null
+let danmakuPersistTimer: ReturnType<typeof setTimeout> | null = null
 
 export const useAppStore = create<AppState>((set, get) => ({
   hydrated: false,
@@ -83,11 +93,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   tools: DEFAULT_TOOLS_CONFIG,
   proxy: DEFAULT_PROXY_CONFIG,
   general: DEFAULT_GENERAL_CONFIG,
+  danmaku: DEFAULT_DANMAKU_CONFIG,
   secrets: EMPTY_SECRETS,
   bgmProfile: null,
   bgmLoggingIn: false,
   toasts: [],
   pendingAnimeSubjectId: null,
+  pendingSettingsTab: null,
 
   hydrate: async () => {
     try {
@@ -106,6 +118,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         tools: bundle.tools,
         proxy: bundle.proxy,
         general: bundle.general,
+        danmaku: bundle.danmaku ?? DEFAULT_DANMAKU_CONFIG,
         secrets
       })
       if (secrets.bangumi_token.configured) {
@@ -115,7 +128,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       applyThemeToDocument(DEFAULT_THEME_CONFIG)
       set({ hydrated: true })
       get().pushToast(
-        err instanceof Error ? `初始化设置失败：${err.message}` : '初始化设置失败',
+        formatUserError(err, '加载设置失败，已使用默认配置', '初始化设置失败'),
         'error'
       )
     }
@@ -127,6 +140,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ activePage: 'anime', pendingAnimeSubjectId: subjectId }),
 
   clearPendingAnimeSubject: () => set({ pendingAnimeSubjectId: null }),
+
+  openSettingsTab: (tab) =>
+    set({ activePage: 'settings', pendingSettingsTab: tab }),
+
+  clearPendingSettingsTab: () => set({ pendingSettingsTab: null }),
 
   updateTheme: async (patch, persist = true) => {
     const nextTheme: ThemeConfig = { ...get().theme, ...patch }
@@ -202,11 +220,31 @@ export const useAppStore = create<AppState>((set, get) => ({
     await window.api.settings.updateSection('general', nextGeneral)
   },
 
+  updateDanmaku: async (patch, immediate = false) => {
+    const nextDanmaku: DanmakuConfig = { ...get().danmaku, ...patch }
+    set({ danmaku: nextDanmaku })
+
+    if (danmakuPersistTimer) {
+      clearTimeout(danmakuPersistTimer)
+      danmakuPersistTimer = null
+    }
+
+    if (immediate) {
+      await window.api.settings.updateSection('danmaku', nextDanmaku)
+      return
+    }
+
+    danmakuPersistTimer = setTimeout(() => {
+      danmakuPersistTimer = null
+      void window.api.settings.updateSection('danmaku', get().danmaku)
+    }, 220)
+  },
+
   toggleNsfwSafeMode: async () => {
     const nextValue = !get().general.nsfwSafeMode
     await get().updateGeneral({ nsfwSafeMode: nextValue })
     get().pushToast(
-      nextValue ? '已开启 NSFW 安全模式（敏感封面已模糊）' : '已关闭 NSFW 安全模式',
+      nextValue ? '已开启隐私模糊（敏感封面已隐藏）' : '已关闭隐私模糊',
       'info'
     )
   },
@@ -218,10 +256,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (key === 'bangumi_token') {
         void get().refreshBgmProfile()
       }
-      get().pushToast('凭证已通过系统 safeStorage 加密保存', 'success')
+      get().pushToast('授权信息已安全保存', 'success')
     } catch (err) {
       get().pushToast(
-        err instanceof Error ? err.message : '凭证保存失败',
+        formatUserError(err, '授权信息保存失败，请稍后重试'),
         'error'
       )
     }
@@ -233,7 +271,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       secrets,
       ...(key === 'bangumi_token' ? { bgmProfile: null } : {})
     })
-    get().pushToast('已清除该加密凭证', 'info')
+    get().pushToast('已清除保存的授权信息', 'info')
   },
 
   refreshBgmProfile: async () => {
@@ -252,7 +290,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   loginBangumi: async () => {
     if (get().bgmLoggingIn) return false
     if (typeof window.api?.anime?.loginBgmWithWindow !== 'function') {
-      get().pushToast('客户端预加载脚本尚未刷新，请重启应用后重试', 'error')
+      get().pushToast('应用状态尚未就绪，请重启应用后重试', 'error')
       return false
     }
     set({ bgmLoggingIn: true })
@@ -272,12 +310,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         return true
       }
       if (!result.cancelled && result.message) {
-        get().pushToast(result.message, 'error')
+        get().pushToast(formatUserError(result.message, 'Bangumi 登录失败，请重试'), 'error')
       }
       return false
     } catch (err) {
       get().pushToast(
-        err instanceof Error ? `Bangumi 登录失败：${err.message}` : 'Bangumi 登录失败',
+        formatUserError(err, 'Bangumi 登录失败，请检查网络连接', 'Bangumi 登录失败'),
         'error'
       )
       return false
@@ -288,7 +326,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   logoutBangumi: async () => {
     if (typeof window.api?.anime?.logoutBgm !== 'function') {
-      get().pushToast('客户端预加载脚本尚未刷新，请重启应用后重试', 'error')
+      get().pushToast('应用状态尚未就绪，请重启应用后重试', 'error')
       return
     }
     await window.api.anime.logoutBgm()

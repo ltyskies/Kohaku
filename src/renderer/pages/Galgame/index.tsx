@@ -16,15 +16,18 @@ import {
 import type { GamePlayStatus, GameRecord, RunningGameState } from '@shared/types'
 import { AmberIcon } from '@renderer/components/AmberIcon'
 import { GlassCard } from '@renderer/components/GlassCard'
+import { ModalOverlay } from '@renderer/components/ModalOverlay'
 import { cn } from '@renderer/lib/cn'
 import { useAppStore } from '@renderer/stores/useAppStore'
+import { formatUserError } from '@shared/utils/error-message'
 import { GameDetailView } from './GameDetailView'
 import { ImportGameModal } from './ImportGameModal'
 import { ScrapeMetadataModal } from './ScrapeMetadataModal'
 import {
   formatPlaytime,
   PLAY_STATUS_BADGE_CLASS,
-  PLAY_STATUS_LABELS
+  PLAY_STATUS_LABELS,
+  PLAY_STATUS_OVERLAY_CLASS
 } from './utils'
 
 type SortKey = 'updated' | 'lastPlayed' | 'playtime' | 'title'
@@ -69,7 +72,7 @@ export function GalgamePage() {
       void queryClient.invalidateQueries({
         queryKey: ['galgame', 'sessions', session.gameId]
       })
-      pushToast(`本次游玩已结算：+${formatPlaytime(session.durationSec)}`, 'info')
+      pushToast(`本次游玩已记录：+${formatPlaytime(session.durationSec)}`, 'info')
     })
     return () => {
       unsubRunning()
@@ -158,7 +161,7 @@ export function GalgamePage() {
       await queryClient.invalidateQueries({ queryKey: ['galgame', 'groups'] })
       pushToast(`已创建分组「${trimmed}」`, 'success')
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '创建分组失败', 'error')
+      pushToast(formatUserError(err, '创建分组失败，请稍后重试'), 'error')
     }
   }
 
@@ -170,7 +173,7 @@ export function GalgamePage() {
       await queryClient.invalidateQueries({ queryKey: ['galgame', 'groups'] })
       await queryClient.invalidateQueries({ queryKey: ['galgame', 'games'] })
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '删除分组失败', 'error')
+      pushToast(formatUserError(err, '删除分组失败，请稍后重试'), 'error')
     }
   }
 
@@ -179,7 +182,7 @@ export function GalgamePage() {
       await window.api.galgame.launchGame(game.id)
       pushToast(`已启动《${game.customName || game.title}》`, 'success')
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '启动失败', 'error')
+      pushToast(formatUserError(err, '启动游戏失败，请检查启动设置'), 'error')
     }
   }
 
@@ -190,7 +193,7 @@ export function GalgamePage() {
     ])
   }
 
-  // 若选中了某个游戏，展示详情页
+  // 若选中了某个游戏，展示独立详情页
   if (selectedGame) {
     return (
       <>
@@ -228,32 +231,39 @@ export function GalgamePage() {
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className="relative flex min-h-full w-full flex-col gap-5"
+      className="relative flex min-h-full w-full flex-col gap-6 pb-8"
     >
       {/* 拖拽导入提示遮罩 */}
       {isDragOver && (
-        <div className="pointer-events-none fixed inset-y-0 right-0 left-[var(--sidebar-width,228px)] z-40 flex items-center justify-center bg-black/55 backdrop-blur-sm transition-[left] duration-200">
-          <div className="glass-surface flex flex-col items-center gap-3 border-2 border-dashed border-[var(--accent-color)] px-10 py-8">
+        <ModalOverlay pointerEventsNone>
+          <div className="kohaku-modal flex flex-col items-center gap-3 border-2 border-dashed border-[var(--accent-color)] px-12 py-9">
             <Upload className="h-8 w-8 text-[var(--accent-color)]" />
-            <div className="text-base font-semibold">松开鼠标以导入 Galgame</div>
+            <div className="text-base font-semibold text-[var(--text-primary)]">
+              松开鼠标即可导入游戏
+            </div>
             <div className="text-xs text-[var(--text-muted)]">
-              支持直接拖入游戏主程序 .exe 或游戏安装目录
+              支持直接拖入游戏文件夹或启动程序
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       )}
 
       {/* 页头 */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Galgame 库</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+            Galgame 库
+          </h1>
+          <p className="mt-1 text-xs text-[var(--text-muted)]">
+            共收录 {games.length} 部作品，支持将游戏文件夹直接拖入窗口导入
+          </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {runningGames.length > 0 && (
-            <div className="flex items-center gap-2 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3 py-1.5 text-xs text-emerald-300">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
-              正在运行：{runningGames.map((r) => r.title).join('、')}
+            <div className="ui-badge-success flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-medium">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+              正在游玩：{runningGames.map((r) => r.title).join('、')}
             </div>
           )}
 
@@ -263,7 +273,7 @@ export function GalgamePage() {
               setImportInitialPath(null)
               setImportOpen(true)
             }}
-            className="flex items-center gap-1.5 rounded-xl bg-[var(--accent-color)] px-4 py-2 text-xs font-semibold text-white shadow transition hover:brightness-110"
+            className="accent-btn flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs shadow-sm cursor-pointer"
           >
             <FolderPlus className="h-4 w-4" />
             导入游戏
@@ -277,10 +287,8 @@ export function GalgamePage() {
           type="button"
           onClick={() => setGroupFilter('all')}
           className={cn(
-            'rounded-full px-3.5 py-1.5 text-xs font-medium transition',
-            groupFilter === 'all'
-              ? 'bg-[var(--accent-color)] text-white'
-              : 'glass-subtle text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            'rounded-full px-3.5 py-1.5 text-xs font-medium transition cursor-pointer',
+            groupFilter === 'all' ? 'accent-btn' : 'ui-btn-secondary'
           )}
         >
           全部作品 ({games.length})
@@ -292,19 +300,21 @@ export function GalgamePage() {
             <div
               key={g.id}
               className={cn(
-                'group flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium transition',
-                active
-                  ? 'bg-[var(--accent-color)] text-white'
-                  : 'glass-subtle text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                'group flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-medium transition',
+                active ? 'accent-btn' : 'ui-btn-secondary'
               )}
             >
-              <button type="button" onClick={() => setGroupFilter(g.id)}>
+              <button
+                type="button"
+                onClick={() => setGroupFilter(g.id)}
+                className="cursor-pointer"
+              >
                 {g.name} ({g.gameCount})
               </button>
               <button
                 type="button"
                 onClick={() => void handleDeleteGroup(g.id, g.name)}
-                className="ml-0.5 hidden rounded-full p-0.5 hover:bg-black/25 group-hover:inline-flex"
+                className="ml-0.5 hidden rounded-full p-0.5 transition hover:opacity-75 group-hover:inline-flex cursor-pointer"
                 title="删除分组"
               >
                 <Trash2 className="h-3 w-3" />
@@ -325,12 +335,12 @@ export function GalgamePage() {
                 if (e.key === 'Escape') setCreatingGroup(false)
               }}
               placeholder="输入分组名..."
-              className="w-32 rounded-full border border-[var(--accent-color)] bg-black/25 px-3 py-1 text-xs outline-none"
+              className="ui-input w-36 rounded-full px-3 py-1.5 text-xs"
             />
             <button
               type="button"
               onClick={() => void handleCreateGroup()}
-              className="rounded-full bg-[var(--accent-color)] px-2.5 py-1 text-xs text-white"
+              className="accent-btn rounded-full px-3 py-1.5 text-xs cursor-pointer"
             >
               确定
             </button>
@@ -339,7 +349,7 @@ export function GalgamePage() {
           <button
             type="button"
             onClick={() => setCreatingGroup(true)}
-            className="flex items-center gap-1 rounded-full border border-dashed border-[var(--glass-border)] px-3 py-1.5 text-xs text-[var(--text-muted)] transition hover:border-[var(--accent-color)] hover:text-[var(--text-primary)]"
+            className="flex items-center gap-1 rounded-full border border-dashed border-[var(--glass-border-strong)] px-3.5 py-1.5 text-xs text-[var(--text-muted)] transition hover:border-[var(--accent-color)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
             新建分组
@@ -348,15 +358,15 @@ export function GalgamePage() {
       </div>
 
       {/* 检索与筛选工具栏 */}
-      <GlassCard className="flex flex-wrap items-center gap-3 p-3.5">
+      <GlassCard padding="sm" className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-[220px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="实时搜索标题、原名、别名、社团或标签..."
-            className="w-full rounded-lg border border-[var(--glass-border)] bg-black/20 py-1.5 pl-9 pr-3 text-xs outline-none focus:border-[var(--accent-color)]"
+            placeholder="搜索标题、原名、社团或标签..."
+            className="ui-input w-full py-2 pl-9 pr-3 text-xs"
           />
         </div>
 
@@ -367,10 +377,10 @@ export function GalgamePage() {
               type="button"
               onClick={() => setStatusFilter(st)}
               className={cn(
-                'rounded-lg px-2.5 py-1.5 text-xs transition',
+                'rounded-lg px-2.5 py-1.5 text-xs transition cursor-pointer',
                 statusFilter === st
-                  ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-color)]'
-                  : 'text-[var(--text-muted)] hover:bg-white/5 hover:text-[var(--text-primary)]'
+                  ? 'accent-pill font-medium'
+                  : 'text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
               )}
             >
               {st === 'all' ? '全部状态' : PLAY_STATUS_LABELS[st]}
@@ -381,30 +391,22 @@ export function GalgamePage() {
         <select
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value as SortKey)}
-          className="rounded-lg border border-[var(--glass-border)] bg-black/25 px-2.5 py-1.5 text-xs outline-none focus:border-[var(--accent-color)]"
+          className="ui-input px-3 py-1.5 text-xs"
         >
-          <option value="updated" className="bg-zinc-900 text-white">
-            最近更新
-          </option>
-          <option value="lastPlayed" className="bg-zinc-900 text-white">
-            最近游玩
-          </option>
-          <option value="playtime" className="bg-zinc-900 text-white">
-            游玩时长
-          </option>
-          <option value="title" className="bg-zinc-900 text-white">
-            按名称排序
-          </option>
+          <option value="updated">最近更新</option>
+          <option value="lastPlayed">最近游玩</option>
+          <option value="playtime">游玩时长</option>
+          <option value="title">按名称排序</option>
         </select>
 
-        <div className="flex rounded-lg border border-[var(--glass-border)] bg-black/20 p-0.5">
+        <div className="flex rounded-lg border border-[var(--glass-border)] bg-[var(--surface-subtle)] p-0.5">
           <button
             type="button"
             onClick={() => setViewMode('grid')}
             className={cn(
-              'rounded-md p-1.5 transition',
+              'rounded-md p-1.5 transition cursor-pointer',
               viewMode === 'grid'
-                ? 'bg-[var(--accent-color)] text-white'
+                ? 'accent-btn'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             )}
             title="海报网格"
@@ -415,12 +417,12 @@ export function GalgamePage() {
             type="button"
             onClick={() => setViewMode('list')}
             className={cn(
-              'rounded-md p-1.5 transition',
+              'rounded-md p-1.5 transition cursor-pointer',
               viewMode === 'list'
-                ? 'bg-[var(--accent-color)] text-white'
+                ? 'accent-btn'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             )}
-            title="紧凑列表"
+            title="列表视图"
           >
             <List className="h-3.5 w-3.5" />
           </button>
@@ -429,11 +431,15 @@ export function GalgamePage() {
 
       {/* 空状态 / 列表展示 */}
       {games.length === 0 ? (
-        <GlassCard className="flex flex-col items-center justify-center gap-3 py-16 text-center">
-          <Gamepad2 className="h-10 w-10 text-[var(--accent-color)] opacity-80" />
-          <div className="text-base font-semibold">还没有收录任何 Galgame</div>
-          <p className="max-w-md text-xs text-[var(--text-muted)]">
-            直接将游戏安装目录或 .exe 文件拖入本窗口，或点击下方按钮导入；随后即可一键从 VNDB / Bangumi / YMGal 多源搜索封面与元数据。
+        <GlassCard className="flex flex-col items-center justify-center gap-3.5 py-20 text-center">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-color)]">
+            <Gamepad2 className="h-7 w-7" />
+          </div>
+          <div className="text-base font-semibold text-[var(--text-primary)]">
+            还没有收录任何 Galgame
+          </div>
+          <p className="max-w-md text-xs leading-relaxed text-[var(--text-muted)]">
+            把游戏文件夹直接拖进这个窗口，或点击下方按钮导入，随后就能一键搜索封面与作品简介。
           </p>
           <button
             type="button"
@@ -441,18 +447,18 @@ export function GalgamePage() {
               setImportInitialPath(null)
               setImportOpen(true)
             }}
-            className="mt-2 flex items-center gap-1.5 rounded-xl bg-[var(--accent-color)] px-5 py-2.5 text-xs font-semibold text-white shadow hover:brightness-110"
+            className="accent-btn mt-1 flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs shadow-sm cursor-pointer"
           >
             <FolderPlus className="h-4 w-4" />
             导入第一部作品
           </button>
         </GlassCard>
       ) : filteredGames.length === 0 ? (
-        <GlassCard className="py-12 text-center text-xs text-[var(--text-muted)]">
+        <GlassCard className="py-14 text-center text-xs text-[var(--text-muted)]">
           当前筛选条件下没有匹配的作品，试试清空搜索词或切换分组。
         </GlassCard>
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(185px,1fr))] gap-4">
+        <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
           {filteredGames.map((game) => {
             const displayTitle = game.customName || game.title
             const masked = nsfwSafeMode && game.isNsfw
@@ -462,21 +468,21 @@ export function GalgamePage() {
               <div
                 key={game.id}
                 onClick={() => setSelectedGameId(game.id)}
-                className="glass-surface group relative flex cursor-pointer flex-col overflow-hidden transition hover:-translate-y-0.5 hover:border-[var(--accent-color)]"
+                className="glass-surface group relative flex cursor-pointer flex-col overflow-hidden transition duration-200 hover:-translate-y-1 hover:border-[var(--accent-color)]"
               >
-                <div className="relative aspect-[3/4] w-full overflow-hidden bg-black/30">
+                <div className="relative aspect-[3/4] w-full overflow-hidden bg-[var(--surface-subtle)]">
                   {game.coverUrl ? (
                     <img
                       src={game.coverUrl}
                       alt={displayTitle}
                       className={cn(
                         'h-full w-full object-cover transition duration-300 group-hover:scale-105',
-                        masked && 'scale-110 blur-lg'
+                        masked && 'scale-110 blur-xl'
                       )}
                     />
                   ) : (
-                    <div className="flex h-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-[var(--accent-soft)] to-black/40 p-3 text-center">
-                      <Gamepad2 className="h-7 w-7 text-[var(--accent-color)] opacity-80" />
+                    <div className="flex h-full flex-col items-center justify-center gap-2.5 bg-gradient-to-br from-[var(--accent-soft)] to-[var(--surface-subtle)] p-4 text-center">
+                      <Gamepad2 className="h-8 w-8 text-[var(--accent-color)] opacity-80" />
                       <span className="line-clamp-2 text-xs font-medium text-[var(--text-secondary)]">
                         {displayTitle}
                       </span>
@@ -485,40 +491,40 @@ export function GalgamePage() {
 
                   {masked && (
                     <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35">
-                      <span className="flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-[11px] text-white">
+                      <span className="flex items-center gap-1 rounded-full bg-black/75 px-2.5 py-1 text-[11px] font-medium text-white">
                         <EyeOff className="h-3 w-3" />
-                        已遮罩
+                        隐私模糊
                       </span>
                     </div>
                   )}
 
-                  {/* 状态角标 */}
-                  <div className="absolute left-2 top-2 flex items-center gap-1">
+                  {/* 左上状态角标 */}
+                  <div className="absolute left-2.5 top-2.5 flex items-center gap-1.5">
                     <span
                       className={cn(
-                        'rounded-md px-1.5 py-0.5 text-[10px] font-medium backdrop-blur-md',
-                        PLAY_STATUS_BADGE_CLASS[game.playStatus]
+                        'rounded-md px-2 py-0.5 text-[10px] font-semibold shadow-sm backdrop-blur-md',
+                        PLAY_STATUS_OVERLAY_CLASS[game.playStatus]
                       )}
                     >
                       {PLAY_STATUS_LABELS[game.playStatus]}
                     </span>
                     {isRunning && (
-                      <span className="flex items-center gap-1 rounded-md bg-emerald-500/85 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                      <span className="flex items-center gap-1 rounded-md bg-emerald-600/90 px-2 py-0.5 text-[10px] font-semibold text-white shadow-sm">
                         <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
-                        运行中
+                        游玩中
                       </span>
                     )}
                   </div>
 
                   {/* 悬停快捷按钮 */}
-                  <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/85 via-black/40 to-transparent p-2.5 opacity-0 transition group-hover:opacity-100">
+                  <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/85 via-black/45 to-transparent p-3 opacity-0 transition group-hover:opacity-100">
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation()
                         void handleQuickLaunch(game)
                       }}
-                      className="flex items-center gap-1 rounded-lg bg-[var(--accent-color)] px-2.5 py-1 text-[11px] font-medium text-white shadow hover:brightness-110"
+                      className="accent-btn flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] shadow cursor-pointer"
                     >
                       <Play className="h-3 w-3 fill-current" />
                       启动
@@ -529,21 +535,26 @@ export function GalgamePage() {
                         e.stopPropagation()
                         setScraperTarget(game)
                       }}
-                      className="rounded-lg bg-black/60 p-1.5 text-white hover:bg-black/80"
-                      title="多源搜索元数据"
+                      className="rounded-lg bg-black/65 p-1.5 text-white transition hover:bg-black/85 cursor-pointer"
+                      title="搜图与简介"
                     >
                       <AmberIcon className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </div>
 
-                <div className="flex flex-1 flex-col justify-between gap-1 p-3">
-                  <div className="truncate text-xs font-semibold" title={displayTitle}>
+                <div className="flex flex-1 flex-col justify-between gap-1.5 p-3.5">
+                  <div
+                    className="truncate text-sm font-semibold text-[var(--text-primary)]"
+                    title={displayTitle}
+                  >
                     {displayTitle}
                   </div>
                   <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
                     <span className="truncate">{game.developer || '未知社团'}</span>
-                    <span className="shrink-0">{formatPlaytime(game.totalPlaytimeSec)}</span>
+                    <span className="shrink-0 font-medium">
+                      {formatPlaytime(game.totalPlaytimeSec)}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -551,7 +562,7 @@ export function GalgamePage() {
           })}
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           {filteredGames.map((game) => {
             const displayTitle = game.customName || game.title
             const masked = nsfwSafeMode && game.isNsfw
@@ -561,10 +572,10 @@ export function GalgamePage() {
               <div
                 key={game.id}
                 onClick={() => setSelectedGameId(game.id)}
-                className="glass-surface flex cursor-pointer items-center justify-between gap-4 p-3 transition hover:border-[var(--accent-color)]"
+                className="glass-surface flex cursor-pointer items-center justify-between gap-4 p-3.5 transition hover:border-[var(--accent-color)]"
               >
-                <div className="flex min-w-0 items-center gap-3">
-                  <div className="relative h-14 w-10 shrink-0 overflow-hidden rounded-md bg-black/30">
+                <div className="flex min-w-0 flex-1 items-center gap-3.5 overflow-hidden">
+                  <div className="relative h-14 w-11 shrink-0 overflow-hidden rounded-lg bg-[var(--surface-subtle)]">
                     {game.coverUrl ? (
                       <img
                         src={game.coverUrl}
@@ -580,44 +591,49 @@ export function GalgamePage() {
                       </div>
                     )}
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-sm font-semibold">{displayTitle}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        title={displayTitle}
+                        className="min-w-0 truncate text-sm font-semibold text-[var(--text-primary)]"
+                      >
+                        {displayTitle}
+                      </span>
                       <span
                         className={cn(
-                          'rounded px-1.5 py-0.5 text-[10px]',
+                          'shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-medium',
                           PLAY_STATUS_BADGE_CLASS[game.playStatus]
                         )}
                       >
                         {PLAY_STATUS_LABELS[game.playStatus]}
                       </span>
                       {isRunning && (
-                        <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                          运行中
+                        <span className="ui-badge-success shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-medium">
+                          游玩中
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
-                      <span>{game.developer || '未知社团'}</span>
-                      {game.releaseDate && <span>{game.releaseDate}</span>}
-                      <span className="flex items-center gap-1">
-                        <Clock className="h-3 w-3" />
+                    <div className="mt-1 flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap text-xs text-[var(--text-muted)]">
+                      <span className="min-w-0 truncate">{game.developer || '未知社团'}</span>
+                      {game.releaseDate && <span className="shrink-0">{game.releaseDate}</span>}
+                      <span className="flex shrink-0 items-center gap-1">
+                        <Clock className="h-3 w-3 shrink-0" />
                         {formatPlaytime(game.totalPlaytimeSec)}
                       </span>
                     </div>
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation()
                       setScraperTarget(game)
                     }}
-                    className="glass-subtle rounded-lg px-2.5 py-1.5 text-xs hover:border-[var(--accent-color)]"
+                    className="ui-btn-secondary shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer"
                   >
-                    搜索
+                    搜简介
                   </button>
                   <button
                     type="button"
@@ -625,9 +641,9 @@ export function GalgamePage() {
                       e.stopPropagation()
                       void handleQuickLaunch(game)
                     }}
-                    className="flex items-center gap-1 rounded-lg bg-[var(--accent-color)] px-3 py-1.5 text-xs font-medium text-white hover:brightness-110"
+                    className="accent-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs cursor-pointer"
                   >
-                    <Play className="h-3 w-3 fill-current" />
+                    <Play className="h-3 w-3 shrink-0 fill-current" />
                     启动
                   </button>
                 </div>

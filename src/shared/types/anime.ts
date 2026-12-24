@@ -217,6 +217,12 @@ export interface DanmakuFetchResult {
   fromCache: boolean
 }
 
+export interface DanmakuCacheStats {
+  cacheRoot: string
+  totalBytes: number
+  entryCount: number
+}
+
 // ---------------- 播放历史与混合播放器 ----------------
 
 export interface AnimeWatchHistoryRecord {
@@ -247,6 +253,53 @@ export interface SaveWatchProgressResult {
   syncError?: string
 }
 
+export interface AnimeSubjectWatchSummary {
+  bangumiSubjectId: number
+  watchedEpisodeCount: number
+  latestEpisodeId: number
+  latestEpisodeSort: number | null
+  latestPositionSec: number
+  latestDurationSec: number
+  latestUpdatedAt: number
+}
+
+export interface PlayerPlaylistItem {
+  id: string
+  title: string
+  episodeTitle?: string
+  url?: string
+  localFilePath?: string
+  isHls?: boolean
+  headers?: StreamHeaders
+  bangumiSubjectId?: number
+  episodeId?: number
+  episodeSort?: number
+  sourceId?: string
+  sourcePageUrl?: string
+  channelName?: string
+  btFileIndex?: number
+  /** 标记该剧集为在线字幕组片源，切集时按偏好自动选源开播 */
+  btAutoResolve?: boolean
+  /** 是否已在 Bangumi 标记看过 */
+  watched?: boolean
+  /** 历史观看位置（秒） */
+  savedPositionSec?: number
+  /** 历史总时长（秒） */
+  savedDurationSec?: number
+}
+
+export interface PlayerBtSourceContext {
+  keyword: string
+  altKeyword?: string
+  subjectId?: number
+  preferredSubgroup?: string | null
+  preferredResolution?: string | null
+  preferredSubtitleLang?: string | null
+  preferredFormatHint?: 'mp4' | 'mkv' | 'unknown'
+  /** 已拉取到的同番剧片源缓存，用于选集时免重搜直接匹配 */
+  cachedItems?: BtResourceItem[]
+}
+
 export interface PlayerMediaTarget {
   title: string
   episodeTitle?: string
@@ -264,6 +317,10 @@ export interface PlayerMediaTarget {
   btMagnetUrl?: string | null
   btCacheDir?: string | null
   btFileName?: string | null
+  subjectCoverUrl?: string | null
+  playlist?: PlayerPlaylistItem[]
+  activePlaylistIndex?: number
+  btSourceContext?: PlayerBtSourceContext
 }
 
 // ---------------- 内置公开字幕组 BT/RSS 源与边下边播 ----------------
@@ -366,6 +423,49 @@ export interface BtCacheStats {
   cacheRoot: string
   totalBytes: number
   entryCount: number
+}
+
+export type BtDownloadTaskState =
+  | 'queued'
+  | 'fetching_metadata'
+  | 'downloading'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+
+export interface BtDownloadEnqueueItem {
+  subjectId: number
+  subjectTitle: string
+  episodeSorts: number[]
+  episodeLabel: string
+  title: string
+  sourceName: string
+  subgroup?: string | null
+  torrentUrl?: string | null
+  magnetUrl?: string | null
+  saveDir?: string
+}
+
+export interface BtDownloadTask {
+  id: string
+  subjectId: number
+  subjectTitle: string
+  episodeSorts: number[]
+  episodeLabel: string
+  title: string
+  sourceName: string
+  subgroup: string | null
+  saveDir: string
+  fileNames: string[]
+  state: BtDownloadTaskState
+  progress: number
+  downloadedBytes: number
+  totalBytes: number
+  downloadSpeedBytesPerSec: number
+  peers: number
+  error?: string
+  createdAt: number
+  updatedAt: number
 }
 
 export interface MpvLaunchInput {

@@ -92,15 +92,6 @@ interface BgmEpisodesResponse {
   total?: number
 }
 
-interface BgmUserEpisodeItem {
-  episode?: BgmEpisodeRaw
-  type?: BgmEpisodeStatus
-}
-
-interface BgmUserEpisodesResponse {
-  data?: BgmUserEpisodeItem[]
-}
-
 let cachedMeUsername: string | null = null
 const subjectTitleCache = new Map<number, string>()
 
@@ -178,7 +169,7 @@ function buildBgmHeaders(requireAuth = false): Record<string, string> {
   const { general } = getSettingsBundle()
   const token = getSecretPlaintext('bangumi_token')
   if (requireAuth && !token) {
-    throw new Error('请先在「设置 -> API 凭证」中配置 Bangumi Personal Access Token')
+    throw new Error('请先在「设置 -> 账号与同步」中登录 Bangumi 账号')
   }
 
   const headers: Record<string, string> = {
@@ -201,7 +192,7 @@ async function resolveBangumiUsername(): Promise<string> {
 
   const token = getSecretPlaintext('bangumi_token')
   if (!token) {
-    throw new Error('请先在设置中填写 Bangumi 用户名或配置 Personal Access Token')
+    throw new Error('请先在「设置 -> 账号与同步」中登录 Bangumi 账号')
   }
 
   const me = await fetchJson<BgmMeResponse>('https://api.bgm.tv/v0/me', {
@@ -211,7 +202,7 @@ async function resolveBangumiUsername(): Promise<string> {
   })
 
   if (!me.username) {
-    throw new Error('无法从 Bangumi Token 解析用户名，请在设置中手动填写 Bangumi 用户名')
+    throw new Error('未能获取到 Bangumi 用户名，请重新登录或在设置中手动填写')
   }
   cachedMeUsername = me.username
   return me.username
@@ -391,28 +382,9 @@ export async function getBangumiSubjectDetail(subjectId: number): Promise<BgmSub
     )
   ])
 
-  const watchedMap = new Map<number, BgmEpisodeStatus>()
   let collectionType: BgmCollectionType | null = null
 
   if (hasToken) {
-    try {
-      const userEps = await fetchJson<BgmUserEpisodesResponse>(
-        `https://api.bgm.tv/v0/users/-/collections/${subjectId}/episodes?limit=100&offset=0`,
-        {
-          method: 'GET',
-          headers: buildBgmHeaders(true),
-          timeoutMs: 10000
-        }
-      )
-      for (const item of userEps.data ?? []) {
-        if (item.episode?.id && typeof item.type === 'number') {
-          watchedMap.set(item.episode.id, item.type)
-        }
-      }
-    } catch {
-      // 用户未收藏该番剧时该接口可能返回 404，静默忽略
-    }
-
     try {
       const username = await resolveBangumiUsername()
       const col = await fetchJson<{ type?: BgmCollectionType }>(
@@ -440,7 +412,7 @@ export async function getBangumiSubjectDetail(subjectId: number): Promise<BgmSub
       airdate: ep.airdate ?? '',
       duration: ep.duration ?? '',
       type: ep.type ?? 0,
-      watchedStatus: watchedMap.get(ep.id) ?? 0
+      watchedStatus: 0 as BgmEpisodeStatus
     }))
     .sort((a, b) => a.type - b.type || a.sort - b.sort)
 

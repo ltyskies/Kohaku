@@ -9,6 +9,7 @@ import torrentStream, {
 } from 'torrent-stream'
 import { fetchBuffer } from '@main/services/api/http'
 import { resolveInstallSubdir } from '@main/services/paths'
+import { formatUserError } from '@shared/utils/error-message'
 import { getSettingsBundle } from '@main/services/settings'
 import { IPC_CHANNELS } from '@shared/ipc-channels'
 import type {
@@ -573,7 +574,7 @@ export async function startBtStream(
   // 等待种子元数据就绪
   await new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(() => {
-      reject(new Error('获取 BT 种子元数据超时（可能当前无做种节点或网络受限）'))
+      reject(new Error('获取资源信息超时，可能当前无人做种或网络受限'))
     }, METADATA_TIMEOUT_MS)
 
     engine.once('ready', () => {
@@ -585,11 +586,12 @@ export async function startBtStream(
       reject(err)
     })
   }).catch(async (err) => {
+    const cleanMsg = formatUserError(err, '播放服务启动失败，请尝试切换其他片源')
     session.state = 'error'
-    session.error = err instanceof Error ? err.message : 'BT 引擎初始化失败'
+    session.error = cleanMsg
     broadcastStatus()
     await destroyActiveEngine(true)
-    throw err
+    throw new Error(cleanMsg)
   })
 
   if (engine.torrent?.infoHash && !session.magnetUrl) {

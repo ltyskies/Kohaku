@@ -1,5 +1,6 @@
 import * as cheerio from 'cheerio'
 import { fetchText } from '@main/services/api/http'
+import { formatUserError } from '@shared/utils/error-message'
 import type {
   BtResourceItem,
   BtSearchInput,
@@ -456,7 +457,7 @@ export async function searchBtResources(input: BtSearchInput): Promise<BtSearchR
         errors.push({
           sourceId,
           sourceName: BT_SOURCE_META[sourceId].name,
-          message: err instanceof Error ? err.message : '检索失败'
+          message: formatUserError(err, '暂时无法访问该片源')
         })
       }
     })

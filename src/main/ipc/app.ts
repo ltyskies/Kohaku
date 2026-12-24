@@ -86,7 +86,7 @@ export function registerAppIpc(getMainWindow: () => BrowserWindow | null): void 
 
   ipcMain.handle(IPC_CHANNELS.SHELL_OPEN_EXTERNAL, async (_event, url: string) => {
     if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) {
-      throw new Error('仅允许打开 http/https 外部链接')
+      throw new Error('不支持打开该类型的链接')
     }
     await shell.openExternal(url)
   })
@@ -106,7 +106,7 @@ export function registerAppIpc(getMainWindow: () => BrowserWindow | null): void 
     const saveOptions: Electron.SaveDialogOptions = {
       title: '备份 Kohaku 数据库',
       defaultPath: join(baseDir, `kohaku-backup-${stamp}.db`),
-      filters: [{ name: 'SQLite Database', extensions: ['db'] }]
+      filters: [{ name: '数据备份文件', extensions: ['db'] }]
     }
     const result = win
       ? await dialog.showSaveDialog(win, saveOptions)
@@ -129,7 +129,7 @@ export function registerAppIpc(getMainWindow: () => BrowserWindow | null): void 
     const win = getMainWindow()
     const openOptions: Electron.OpenDialogOptions = {
       title: '选择要恢复的 Kohaku 数据库备份 (.db)',
-      filters: [{ name: 'SQLite Database', extensions: ['db', 'sqlite', 'sqlite3'] }],
+      filters: [{ name: '数据备份文件', extensions: ['db', 'sqlite', 'sqlite3'] }],
       properties: ['openFile']
     }
     const result = win

@@ -1,6 +1,5 @@
 import { create } from 'zustand'
 import type { PlayerMediaTarget } from '@shared/types'
-import { useAppStore } from './useAppStore'
 
 export interface DanmakuSettings {
   enabled: boolean
@@ -8,41 +7,85 @@ export interface DanmakuSettings {
   fontSize: number // 16 ~ 36
   speed: number // 0.6 ~ 2.0
   areaRatio: number // 0.25 ~ 1.0
-  blockRulesText: string // 每行一个关键词或 /regex/
+  timeOffsetSec: number // -30 ~ +30（仅作用于当前剧集）
+  showScroll: boolean
+  showTop: boolean
+  showBottom: boolean
+  blockRulesText: string // 每行一个屏蔽词
 }
 
 interface PlayerStoreState {
   mediaTarget: PlayerMediaTarget | null
   playKey: number
-  danmakuSettings: DanmakuSettings
+  isOpen: boolean
+  isMinimized: boolean
+  danmakuTimeOffsetSec: number
   openInPlayer: (target: PlayerMediaTarget) => void
+  updateMediaTarget: (patch: Partial<PlayerMediaTarget>) => void
+  minimizePlayer: () => void
+  restorePlayer: () => void
+  closePlayer: () => void
   clearMediaTarget: () => void
-  updateDanmakuSettings: (patch: Partial<DanmakuSettings>) => void
-}
-
-const DEFAULT_DANMAKU_SETTINGS: DanmakuSettings = {
-  enabled: true,
-  opacity: 0.88,
-  fontSize: 22,
-  speed: 1.0,
-  areaRatio: 0.75,
-  blockRulesText: ''
+  setDanmakuTimeOffsetSec: (offsetSec: number) => void
 }
 
 export const usePlayerStore = create<PlayerStoreState>((set) => ({
   mediaTarget: null,
   playKey: 0,
-  danmakuSettings: DEFAULT_DANMAKU_SETTINGS,
+  isOpen: false,
+  isMinimized: false,
+  danmakuTimeOffsetSec: 0,
 
   openInPlayer: (target) => {
-    set((state) => ({ mediaTarget: target, playKey: state.playKey + 1 }))
-    useAppStore.getState().setActivePage('player')
+    set((state) => ({
+      mediaTarget: target,
+      playKey: state.playKey + 1,
+      isOpen: true,
+      isMinimized: false,
+      danmakuTimeOffsetSec: 0
+    }))
   },
 
-  clearMediaTarget: () => set({ mediaTarget: null }),
-
-  updateDanmakuSettings: (patch) =>
+  updateMediaTarget: (patch) => {
     set((state) => ({
-      danmakuSettings: { ...state.danmakuSettings, ...patch }
+      mediaTarget: state.mediaTarget ? { ...state.mediaTarget, ...patch } : null
     }))
+  },
+
+  minimizePlayer: () => {
+    set((state) =>
+      state.mediaTarget
+        ? { isOpen: false, isMinimized: true }
+        : { isOpen: false, isMinimized: false }
+    )
+  },
+
+  restorePlayer: () => {
+    set((state) =>
+      state.mediaTarget
+        ? { isOpen: true, isMinimized: false }
+        : { isOpen: false, isMinimized: false }
+    )
+  },
+
+  closePlayer: () =>
+    set({
+      mediaTarget: null,
+      isOpen: false,
+      isMinimized: false,
+      danmakuTimeOffsetSec: 0
+    }),
+
+  clearMediaTarget: () =>
+    set({
+      mediaTarget: null,
+      isOpen: false,
+      isMinimized: false,
+      danmakuTimeOffsetSec: 0
+    }),
+
+  setDanmakuTimeOffsetSec: (offsetSec) =>
+    set({
+      danmakuTimeOffsetSec: Math.max(-30, Math.min(30, offsetSec))
+    })
 }))

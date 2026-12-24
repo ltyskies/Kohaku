@@ -2,10 +2,16 @@ import { useEffect, useMemo, useRef } from 'react'
 import type { DanmakuItem } from '@shared/types'
 import type { DanmakuSettings } from '@renderer/stores/usePlayerStore'
 
+export interface LiveDanmakuEvent {
+  id: number
+  item: DanmakuItem
+}
+
 interface DanmakuCanvasProps {
   videoRef: React.RefObject<HTMLVideoElement | null>
   items: DanmakuItem[]
   settings: DanmakuSettings
+  liveDanmaku?: LiveDanmakuEvent | null
 }
 
 interface ActiveDanmaku {
@@ -17,6 +23,7 @@ interface ActiveDanmaku {
   speedPxPerSec: number
   spawnVideoTime: number
   durationSec: number
+  isSelf?: boolean
 }
 
 interface CompiledFilter {
@@ -59,10 +66,18 @@ function isBlocked(text: string, filter: CompiledFilter): boolean {
   return false
 }
 
-export function DanmakuCanvas({ videoRef, items, settings }: DanmakuCanvasProps) {
+export function DanmakuCanvas({
+  videoRef,
+  items,
+  settings,
+  liveDanmaku
+}: DanmakuCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const settingsRef = useRef(settings)
   settingsRef.current = settings
+
+  // 持有可即时触发的 spawn 函数，供用户发送本地弹幕时立即上屏
+  const spawnLiveRef = useRef<((item: DanmakuItem) => void) | null>(null)
 
   const filter = useMemo(
     () => compileBlockRules(settings.blockRulesText),
@@ -71,8 +86,20 @@ export function DanmakuCanvas({ videoRef, items, settings }: DanmakuCanvasProps)
 
   const filteredItems = useMemo(() => {
     if (items.length === 0) return []
-    return items.filter((item) => !isBlocked(item.text, filter))
-  }, [items, filter])
+    const allowed = items.filter((item) => {
+      if (item.mode === 'scroll' && !settings.showScroll) return false
+      if (item.mode === 'top' && !settings.showTop) return false
+      if (item.mode === 'bottom' && !settings.showBottom) return false
+      return !isBlocked(item.text, filter)
+    })
+    // 确保按时间升序排列，保证二分查找准确
+    return allowed.sort((a, b) => a.time - b.time)
+  }, [items, filter, settings.showScroll, settings.showTop, settings.showBottom])
+
+  useEffect(() => {
+    if (!liveDanmaku) return
+    spawnLiveRef.current?.(liveDanmaku.item)
+  }, [liveDanmaku])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -87,14 +114,15 @@ export function DanmakuCanvas({ videoRef, items, settings }: DanmakuCanvasProps)
     let rafId = 0
     let nextIndex = 0
     let lastVideoTime = video.currentTime || 0
+    let lastOffsetSec = settingsRef.current.timeOffsetSec || 0
     const active: ActiveDanmaku[] = []
 
-    const findStartIndex = (time: number): number => {
+    const findStartIndex = (danmakuTime: number): number => {
       let lo = 0
       let hi = filteredItems.length
       while (lo < hi) {
         const mid = (lo + hi) >> 1
-        if (filteredItems[mid].time < time) {
+        if (filteredItems[mid].time < danmakuTime) {
           lo = mid + 1
         } else {
           hi = mid
@@ -106,7 +134,10 @@ export function DanmakuCanvas({ videoRef, items, settings }: DanmakuCanvasProps)
     const resetAtCurrentTime = () => {
       active.length = 0
       lastVideoTime = video.currentTime || 0
-      nextIndex = findStartIndex(Math.max(0, lastVideoTime - 0.1))
+      const offset = settingsRef.current.timeOffsetSec || 0
+      lastOffsetSec = offset
+      const effectiveDanmakuTime = lastVideoTime - offset
+      nextIndex = findStartIndex(Math.max(0, effectiveDanmakuTime - 0.1))
     }
 
     const resize = () => {
@@ -137,9 +168,10 @@ export function DanmakuCanvas({ videoRef, items, settings }: DanmakuCanvasProps)
     const onSeeked = () => resetAtCurrentTime()
     video.addEventListener('seeked', onSeeked)
 
-    const spawnDanmaku = (item: DanmakuItem, currentTime: number) => {
+    const spawnDanmaku = (item: DanmakuItem, currentTime: number, isSelf = false) => {
+      if (width <= 1 || height <= 1) return
       const cfg = settingsRef.current
-      const lineHeight = Math.round(cfg.fontSize * 1.35)
+      const lineHeight = Math.round(cfg.fontSize * 1.38)
       const usableHeight = Math.max(lineHeight, Math.floor(height * cfg.areaRatio))
       const maxLanes = Math.max(1, Math.floor(usableHeight / lineHeight))
 
@@ -156,7 +188,6 @@ export function DanmakuCanvas({ videoRef, items, settings }: DanmakuCanvasProps)
           for (const entry of active) {
             if (entry.item.mode !== 'scroll' || entry.lane !== lane) continue
             const entryRight = entry.x + entry.width
-            // 确保尾部已完全进入屏幕且留出间距，同时避免后发快弹幕追尾
             if (entryRight > width - 28) {
               laneClear = false
               break
@@ -175,20 +206,27 @@ export function DanmakuCanvas({ videoRef, items, settings }: DanmakuCanvasProps)
           }
         }
 
-        if (chosenLane === -1) return // 轨道已满，防重叠丢弃
+        // 自己发送的弹幕即使轨道满也保证在第 0 轨道上屏
+        if (chosenLane === -1) {
+          if (isSelf) {
+            chosenLane = 0
+          } else {
+            return
+          }
+        }
 
         active.push({
           item,
           lane: chosenLane,
           x: width,
-          y: chosenLane * lineHeight + cfg.fontSize + 8,
+          y: chosenLane * lineHeight + cfg.fontSize + 10,
           width: textWidth,
           speedPxPerSec,
           spawnVideoTime: currentTime,
-          durationSec: baseDuration
+          durationSec: baseDuration,
+          isSelf
         })
       } else {
-        // top / bottom 固定弹幕
         const durationSec = 4.0
         let chosenLane = -1
         for (let lane = 0; lane < maxLanes; lane++) {
@@ -200,12 +238,18 @@ export function DanmakuCanvas({ videoRef, items, settings }: DanmakuCanvasProps)
             break
           }
         }
-        if (chosenLane === -1) return
+        if (chosenLane === -1) {
+          if (isSelf) {
+            chosenLane = 0
+          } else {
+            return
+          }
+        }
 
         const y =
           item.mode === 'top'
-            ? chosenLane * lineHeight + cfg.fontSize + 8
-            : height - 16 - chosenLane * lineHeight
+            ? chosenLane * lineHeight + cfg.fontSize + 10
+            : height - 20 - chosenLane * lineHeight
 
         active.push({
           item,
@@ -215,9 +259,16 @@ export function DanmakuCanvas({ videoRef, items, settings }: DanmakuCanvasProps)
           width: textWidth,
           speedPxPerSec: 0,
           spawnVideoTime: currentTime,
-          durationSec
+          durationSec,
+          isSelf
         })
       }
+    }
+
+    spawnLiveRef.current = (item: DanmakuItem) => {
+      if (!settingsRef.current.enabled) return
+      const currentTime = video.currentTime || 0
+      spawnDanmaku(item, currentTime, true)
     }
 
     const renderFrame = () => {
@@ -229,20 +280,24 @@ export function DanmakuCanvas({ videoRef, items, settings }: DanmakuCanvasProps)
       if (!cfg.enabled) return
 
       const currentTime = video.currentTime || 0
-      // 如果检测到大幅时间跳跃（如未触发 seeked 的跳转），自动重置游标
-      if (Math.abs(currentTime - lastVideoTime) > 2.0) {
+      const offset = cfg.timeOffsetSec || 0
+
+      // 检测到大幅时间跳跃或时间轴偏移改变，自动重置游标
+      if (Math.abs(currentTime - lastVideoTime) > 2.0 || offset !== lastOffsetSec) {
         resetAtCurrentTime()
       }
       lastVideoTime = currentTime
 
+      const effectiveDanmakuTime = currentTime - offset
+
       if (!video.paused && !video.ended) {
         while (
           nextIndex < filteredItems.length &&
-          filteredItems[nextIndex].time <= currentTime
+          filteredItems[nextIndex].time <= effectiveDanmakuTime
         ) {
           const item = filteredItems[nextIndex]
           nextIndex++
-          if (currentTime - item.time <= 1.2) {
+          if (effectiveDanmakuTime - item.time <= 1.2) {
             spawnDanmaku(item, currentTime)
           }
         }
@@ -275,6 +330,21 @@ export function DanmakuCanvas({ videoRef, items, settings }: DanmakuCanvasProps)
           continue
         }
 
+        if (entry.isSelf) {
+          ctx.save()
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)'
+          ctx.lineWidth = 1.5
+          const padX = 6
+          const padY = 4
+          ctx.strokeRect(
+            entry.x - padX,
+            entry.y - cfg.fontSize - padY + 4,
+            entry.width + padX * 2,
+            cfg.fontSize + padY * 2
+          )
+          ctx.restore()
+        }
+
         ctx.fillStyle = entry.item.color || '#ffffff'
         ctx.strokeText(entry.item.text, entry.x, entry.y)
         ctx.fillText(entry.item.text, entry.x, entry.y)
@@ -287,6 +357,7 @@ export function DanmakuCanvas({ videoRef, items, settings }: DanmakuCanvasProps)
 
     return () => {
       cancelAnimationFrame(rafId)
+      spawnLiveRef.current = null
       resizeObserver.disconnect()
       video.removeEventListener('seeked', onSeeked)
     }

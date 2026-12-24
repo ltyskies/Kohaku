@@ -33,10 +33,8 @@ export function parseSubscriptionJson(rawJson: string): ParsedSubscriptionPayloa
   let parsed: unknown
   try {
     parsed = JSON.parse(rawJson)
-  } catch (err) {
-    throw new Error(
-      `规则 JSON 格式无效：${err instanceof Error ? err.message : '解析失败'}`
-    )
+  } catch {
+    throw new Error('片源规则格式有误，请检查内容是否完整')
   }
 
   let name: string | undefined
@@ -58,9 +56,7 @@ export function parseSubscriptionJson(rawJson: string): ParsedSubscriptionPayloa
 
   const sources = candidateList.filter(isValidRule)
   if (sources.length === 0) {
-    throw new Error(
-      '规则 JSON 中未找到有效的数据源定义（需包含 id、name、baseUrl、search.urlTemplate、search.itemSelector）'
-    )
+    throw new Error('未在导入内容中找到有效的片源规则，请检查格式')
   }
 
   return { name, sources }
@@ -136,7 +132,7 @@ export async function addSubscription(
 
   if (!rawJson) {
     if (!/^https?:\/\//i.test(url)) {
-      throw new Error('请输入有效的 HTTP/HTTPS 订阅地址，或直接粘贴规则 JSON')
+      throw new Error('请输入正确的订阅链接，或直接粘贴片源规则内容')
     }
     rawJson = await fetchText(url, { timeoutMs: 12000 })
   }

@@ -6,6 +6,7 @@ import type {
 import { searchBangumiGames } from './bangumi'
 import { searchVndb } from './vndb'
 import { searchYmgal } from './ymgal'
+import { formatUserError } from '@shared/utils/error-message'
 
 const ALL_SOURCES: MetadataSource[] = ['vndb', 'bangumi', 'ymgal']
 
@@ -45,8 +46,7 @@ export async function scrapeMetadataMultiSource(
       candidates.push(...result.value.items)
     } else {
       const reason = result.reason
-      errors[source] =
-        reason instanceof Error ? reason.message : '检索失败，请检查网络或代理设置'
+      errors[source] = formatUserError(reason, '搜索失败，请检查网络或代理设置')
     }
   }
 

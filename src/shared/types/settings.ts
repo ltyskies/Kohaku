@@ -20,6 +20,34 @@ export interface ProxyConfig {
   port: number
 }
 
+export type DanmakuChineseConvert = 'none' | 'simplified' | 'traditional'
+
+export interface DanmakuConfig {
+  /** 自定义弹幕库地址，留空则使用内置弹弹play 弹幕库 */
+  customApiBaseUrl: string
+  /** 播放视频时自动匹配弹幕 */
+  autoMatch: boolean
+  /** 合并 B 站、A 站等关联站点弹幕 */
+  includeRelatedSources: boolean
+  /** 弹幕文字繁简转换 */
+  chineseConvert: DanmakuChineseConvert
+  /** 默认开启弹幕 */
+  enabled: boolean
+  /** 不透明度 0.2 ~ 1 */
+  opacity: number
+  /** 字号大小 16 ~ 34 */
+  fontSize: number
+  /** 滚动速度 0.6 ~ 2.0 */
+  speed: number
+  /** 显示区域占比 0.25 ~ 1.0 */
+  areaRatio: number
+  showScroll: boolean
+  showTop: boolean
+  showBottom: boolean
+  /** 全局屏蔽关键词（每行一条） */
+  blockRulesText: string
+}
+
 export interface GeneralConfig {
   nsfwSafeMode: boolean
   nsfwShortcut: string
@@ -43,6 +71,7 @@ export interface AppSettingsBundle {
   tools: AppToolsConfig
   proxy: ProxyConfig
   general: GeneralConfig
+  danmaku: DanmakuConfig
 }
 
 export type SettingsSectionKey = keyof AppSettingsBundle
@@ -73,10 +102,31 @@ export const DEFAULT_GENERAL_CONFIG: GeneralConfig = {
   autoSyncBangumiThreshold: 0.85
 }
 
+export const DEFAULT_DANMAKU_APPEARANCE = {
+  enabled: true,
+  opacity: 0.88,
+  fontSize: 22,
+  speed: 1.0,
+  areaRatio: 0.75,
+  showScroll: true,
+  showTop: true,
+  showBottom: true
+} as const
+
+export const DEFAULT_DANMAKU_CONFIG: DanmakuConfig = {
+  customApiBaseUrl: '',
+  autoMatch: true,
+  includeRelatedSources: true,
+  chineseConvert: 'simplified',
+  ...DEFAULT_DANMAKU_APPEARANCE,
+  blockRulesText: ''
+}
+
 export const DEFAULT_SETTINGS_BUNDLE: AppSettingsBundle = {
   theme: DEFAULT_THEME_CONFIG,
   themePresets: [],
   tools: DEFAULT_TOOLS_CONFIG,
   proxy: DEFAULT_PROXY_CONFIG,
-  general: DEFAULT_GENERAL_CONFIG
+  general: DEFAULT_GENERAL_CONFIG,
+  danmaku: DEFAULT_DANMAKU_CONFIG
 }

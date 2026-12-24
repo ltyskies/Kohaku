@@ -161,7 +161,7 @@ export function previewMigrationFile(
   try {
     parsed = JSON.parse(rawText)
   } catch {
-    throw new Error('JSON 文件格式无效，无法解析')
+    throw new Error('所选导入文件格式有误，无法读取')
   }
 
   const { items, detected } = extractRawArray(parsed)
@@ -169,7 +169,7 @@ export function previewMigrationFile(
     formatHint === 'auto' ? detected : formatHint
 
   if (items.length === 0) {
-    throw new Error('未在 JSON 文件中找到可导入的游戏列表数组')
+    throw new Error('所选文件中没有找到可导入的游戏记录')
   }
 
   const db = getDb()

@@ -26,7 +26,8 @@ const VALID_SECTIONS = new Set<SettingsSectionKey>([
   'themePresets',
   'tools',
   'proxy',
-  'general'
+  'general',
+  'danmaku'
 ])
 
 const VALID_SECRETS = new Set<SecretKey>([
@@ -115,7 +116,7 @@ export function registerSettingsIpc(getMainWindow: () => BrowserWindow | null): 
         }
         const source = parsed.preset ?? parsed
         if (!source.config || typeof source.config !== 'object') {
-          return { canceled: false, error: '无效的主题 JSON：缺少 config 字段' }
+          return { canceled: false, error: '所选文件不是有效的主题文件' }
         }
 
         const preset: ThemePreset = {
@@ -131,10 +132,10 @@ export function registerSettingsIpc(getMainWindow: () => BrowserWindow | null): 
           }
         }
         return { canceled: false, preset }
-      } catch (err) {
+      } catch {
         return {
           canceled: false,
-          error: err instanceof Error ? err.message : '主题文件解析失败'
+          error: '主题文件格式有误，无法导入'
         }
       }
     }

@@ -1,34 +1,86 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import Hls from 'hls.js'
 import {
+  ArrowLeft,
+  Camera,
+  Check,
   CheckCircle2,
   Copy,
   ExternalLink,
+  FastForward,
   FolderOpen,
-  Link2,
+  Layers,
+  ListVideo,
   Loader2,
-  Magnet,
+  Maximize,
   MessageSquare,
   MessageSquareOff,
+  Minimize,
+  Minimize2,
+  Minus,
+  PanelRightClose,
+  PanelRightOpen,
+  Pause,
+  PictureInPicture2,
   Play,
+  Ratio,
   RefreshCw,
-  Search,
-  SlidersHorizontal,
+  Send,
+  SkipBack,
+  SkipForward,
   Square,
-  Trash2,
-  Tv,
+  Subtitles,
+  Upload,
+  Volume2,
+  VolumeX,
   X
 } from 'lucide-react'
-import { DanmakuCanvas } from '@renderer/components/DanmakuCanvas'
-import { GlassCard } from '@renderer/components/GlassCard'
+import {
+  DanmakuCanvas,
+  type LiveDanmakuEvent
+} from '@renderer/components/DanmakuCanvas'
+import {
+  PlayerSideDrawer,
+  type PlayerDrawerTab
+} from '@renderer/pages/Player/PlayerSideDrawer'
+import { formatUserError } from '@shared/utils/error-message'
+import {
+  isSameSubgroup,
+  mergeBtResourceItems,
+  pickBestBtResourceForEpisode
+} from '@shared/utils/bt-episode-matcher'
+import {
+  createSubtitleTrackUrl,
+  type ParsedSubtitleTrack
+} from '@renderer/pages/Player/subtitle-utils'
 import { useAppStore } from '@renderer/stores/useAppStore'
-import { usePlayerStore } from '@renderer/stores/usePlayerStore'
+import {
+  usePlayerStore,
+  type DanmakuSettings
+} from '@renderer/stores/usePlayerStore'
 import type {
+  BtResourceItem,
   BtStreamStatus,
   DanmakuItem,
   DandanEpisodeMatch,
-  MpvStatusEvent
+  MpvStatusEvent,
+  PlayerMediaTarget,
+  PlayerPlaylistItem
 } from '@shared/types'
+
+type AspectMode = 'fit' | 'fill' | '16:9' | '4:3'
+type SubtitleSize = 'sm' | 'md' | 'lg'
+type ActivePopover = 'speed' | 'subtitle' | null
+
+const ASPECT_CYCLE: AspectMode[] = ['fit', 'fill', '16:9', '4:3']
+const ASPECT_LABELS: Record<AspectMode, string> = {
+  fit: '适应画面',
+  fill: '铺满裁剪',
+  '16:9': '强制 16:9',
+  '4:3': '强制 4:3'
+}
+const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
 
 function formatSpeed(bytesPerSec: number): string {
   if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return '0 KB/s'
@@ -36,14 +88,6 @@ function formatSpeed(bytesPerSec: number): string {
     return `${(bytesPerSec / (1024 * 1024)).toFixed(2)} MB/s`
   }
   return `${Math.max(1, Math.round(bytesPerSec / 1024))} KB/s`
-}
-
-function formatSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB'
-  if (bytes >= 1024 * 1024 * 1024) {
-    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
-  }
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 function formatTime(sec: number): string {
@@ -58,23 +102,132 @@ function formatTime(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
+function formatClock(date: Date): string {
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  const tag = target.tagName
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  )
+}
+
 export function PlayerPage() {
+  const queryClient = useQueryClient()
   const pushToast = useAppStore((s) => s.pushToast)
+  const watchedThreshold = useAppStore((s) =>
+    Math.min(0.99, Math.max(0.5, s.general.autoSyncBangumiThreshold || 0.85))
+  )
+  const danmakuConfig = useAppStore((s) => s.danmaku)
+  const updateDanmaku = useAppStore((s) => s.updateDanmaku)
+  const openSettingsTab = useAppStore((s) => s.openSettingsTab)
   const mediaTarget = usePlayerStore((s) => s.mediaTarget)
   const playKey = usePlayerStore((s) => s.playKey)
+  const isOpen = usePlayerStore((s) => s.isOpen)
   const openInPlayer = usePlayerStore((s) => s.openInPlayer)
-  const clearMediaTarget = usePlayerStore((s) => s.clearMediaTarget)
-  const danmakuSettings = usePlayerStore((s) => s.danmakuSettings)
-  const updateDanmakuSettings = usePlayerStore((s) => s.updateDanmakuSettings)
+  const updateMediaTarget = usePlayerStore((s) => s.updateMediaTarget)
+  const minimizePlayer = usePlayerStore((s) => s.minimizePlayer)
+  const closePlayer = usePlayerStore((s) => s.closePlayer)
+  const danmakuTimeOffsetSec = usePlayerStore((s) => s.danmakuTimeOffsetSec)
+  const setDanmakuTimeOffsetSec = usePlayerStore((s) => s.setDanmakuTimeOffsetSec)
 
+  const danmakuSettings = useMemo<DanmakuSettings>(
+    () => ({
+      enabled: danmakuConfig.enabled,
+      opacity: danmakuConfig.opacity,
+      fontSize: danmakuConfig.fontSize,
+      speed: danmakuConfig.speed,
+      areaRatio: danmakuConfig.areaRatio,
+      timeOffsetSec: danmakuTimeOffsetSec,
+      showScroll: danmakuConfig.showScroll,
+      showTop: danmakuConfig.showTop,
+      showBottom: danmakuConfig.showBottom,
+      blockRulesText: danmakuConfig.blockRulesText
+    }),
+    [danmakuConfig, danmakuTimeOffsetSec]
+  )
+
+  const updateDanmakuSettings = useCallback(
+    (patch: Partial<DanmakuSettings>) => {
+      if (typeof patch.timeOffsetSec === 'number') {
+        setDanmakuTimeOffsetSec(patch.timeOffsetSec)
+      }
+      const { timeOffsetSec: _offset, ...persistentPatch } = patch
+      if (Object.keys(persistentPatch).length > 0) {
+        void updateDanmaku(persistentPatch)
+      }
+    },
+    [setDanmakuTimeOffsetSec, updateDanmaku]
+  )
+
+  const handleOpenDanmakuSettings = useCallback(async () => {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => {})
+    }
+    minimizePlayer()
+    openSettingsTab('danmaku')
+  }, [minimizePlayer, openSettingsTab])
+
+  const mediaTargetRef = useRef(mediaTarget)
+  mediaTargetRef.current = mediaTarget
+
+  const containerRef = useRef<HTMLDivElement | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const progressBarRef = useRef<HTMLDivElement | null>(null)
+  const subtitleFileInputRef = useRef<HTMLInputElement | null>(null)
   const hlsRef = useRef<Hls | null>(null)
   const lastSavedAtRef = useRef<number>(0)
-  const syncedNotifiedRef = useRef<boolean>(false)
+  const hasSeekedInitialRef = useRef<boolean>(false)
+  const hudHideTimerRef = useRef<number | null>(null)
+  const osdTimerRef = useRef<number | null>(null)
+  const clickTimerRef = useRef<number | null>(null)
 
+  // 长按右方向键 2x 快进状态
+  const rightHoldTimerRef = useRef<number | null>(null)
+  const rightHoldTriggeredRef = useRef(false)
+  const savedRateBeforeHoldRef = useRef(1)
+
+  // 窗口与全屏状态
+  const [isMaximized, setIsMaximized] = useState(false)
+  const [isFullscreen, setIsFullscreen] = useState(false)
+  const [clockText, setClockText] = useState(() => formatClock(new Date()))
+
+  // 播放核心状态
   const [streamError, setStreamError] = useState<string | null>(null)
   const [streamReady, setStreamReady] = useState(false)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [isBuffering, setIsBuffering] = useState(false)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [duration, setDuration] = useState(0)
+  const [bufferedEnd, setBufferedEnd] = useState(0)
+  const [volume, setVolume] = useState(1)
+  const [muted, setMuted] = useState(false)
   const [playbackRate, setPlaybackRate] = useState(1)
+  const [holdSpeedActive, setHoldSpeedActive] = useState(false)
+  const [aspectMode, setAspectMode] = useState<AspectMode>('fit')
+
+  // 进度条拖拽与悬停时间预览
+  const [isSeeking, setIsSeeking] = useState(false)
+  const [seekPreviewSec, setSeekPreviewSec] = useState(0)
+  const [hoverTimeSec, setHoverTimeSec] = useState<number | null>(null)
+  const [hoverPercent, setHoverPercent] = useState(0)
+
+  // HUD 显隐、弹出菜单、OSD 浮标
+  const [hudVisible, setHudVisible] = useState(true)
+  const [isHoveringHud, setIsHoveringHud] = useState(false)
+  const [activePopover, setActivePopover] = useState<ActivePopover>(null)
+  const [osdMessage, setOsdMessage] = useState<string | null>(null)
+
+  // 右侧抽屉
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerTab, setDrawerTab] = useState<PlayerDrawerTab>('episodes')
+  const [switchingPlaylistIndex, setSwitchingPlaylistIndex] = useState<number | null>(null)
+  const [switchingSourceId, setSwitchingSourceId] = useState<string | null>(null)
 
   // 弹幕状态
   const [danmakuItems, setDanmakuItems] = useState<DanmakuItem[]>([])
@@ -83,8 +236,17 @@ export function PlayerPage() {
   const [danmakuSearchText, setDanmakuSearchText] = useState('')
   const [danmakuLoading, setDanmakuLoading] = useState(false)
   const [danmakuFromCache, setDanmakuFromCache] = useState(false)
-  const [showDanmakuPanel, setShowDanmakuPanel] = useState(false)
-  const [showDanmakuSettings, setShowDanmakuSettings] = useState(false)
+  const [danmakuInput, setDanmakuInput] = useState('')
+  const [isDanmakuInputFocused, setIsDanmakuInputFocused] = useState(false)
+  const [liveDanmaku, setLiveDanmaku] = useState<LiveDanmakuEvent | null>(null)
+
+  // 外挂字幕状态
+  const [subtitleTrack, setSubtitleTrack] = useState<ParsedSubtitleTrack | null>(null)
+  const [subtitleEnabled, setSubtitleEnabled] = useState(true)
+  const [subtitleSize, setSubtitleSize] = useState<SubtitleSize>('md')
+
+  // 本地观看完成状态
+  const [markedWatched, setMarkedWatched] = useState(false)
 
   // 外部 MPV 状态
   const [mpvStatus, setMpvStatus] = useState<MpvStatusEvent>({
@@ -110,13 +272,65 @@ export function PlayerPage() {
     magnetUrl: null,
     files: []
   })
-  const [btStartingCustom, setBtStartingCustom] = useState(false)
 
-  // 快速直链 / 本地文件打开面板
-  const [showQuickOpen, setShowQuickOpen] = useState(false)
-  const [customUrl, setCustomUrl] = useState('')
-  const [customReferer, setCustomReferer] = useState('')
-  const [customTitle, setCustomTitle] = useState('')
+  const showOsd = useCallback((msg: string) => {
+    setOsdMessage(msg)
+    if (osdTimerRef.current) window.clearTimeout(osdTimerRef.current)
+    osdTimerRef.current = window.setTimeout(() => {
+      setOsdMessage(null)
+    }, 1500)
+  }, [])
+
+  // 窗口最大化监听
+  useEffect(() => {
+    void window.api.window.isMaximized().then(setIsMaximized)
+    return window.api.window.onMaximizedChange(setIsMaximized)
+  }, [])
+
+  // 全屏状态监听
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement))
+    }
+    document.addEventListener('fullscreenchange', onFsChange)
+    return () => document.removeEventListener('fullscreenchange', onFsChange)
+  }, [])
+
+  // 顶栏时钟（每 30 秒刷新）
+  useEffect(() => {
+    const id = window.setInterval(() => setClockText(formatClock(new Date())), 30000)
+    return () => window.clearInterval(id)
+  }, [])
+
+  // 3 秒无操作自动隐藏 HUD
+  const bumpHudActivity = useCallback(() => {
+    setHudVisible(true)
+    if (hudHideTimerRef.current) {
+      window.clearTimeout(hudHideTimerRef.current)
+    }
+    hudHideTimerRef.current = window.setTimeout(() => {
+      setHudVisible(false)
+    }, 3000)
+  }, [])
+
+  useEffect(() => {
+    bumpHudActivity()
+    return () => {
+      if (hudHideTimerRef.current) window.clearTimeout(hudHideTimerRef.current)
+      if (osdTimerRef.current) window.clearTimeout(osdTimerRef.current)
+      if (clickTimerRef.current) window.clearTimeout(clickTimerRef.current)
+    }
+  }, [bumpHudActivity])
+
+  const effectiveHudVisible =
+    hudVisible ||
+    !isPlaying ||
+    isSeeking ||
+    isHoveringHud ||
+    isDanmakuInputFocused ||
+    activePopover !== null ||
+    Boolean(streamError) ||
+    !mediaTarget
 
   // 监听 MPV 状态推送
   useEffect(() => {
@@ -124,17 +338,17 @@ export function PlayerPage() {
     const unsubscribe = window.api.player.onMpvStatusChanged((status) => {
       setMpvStatus(status)
       if (status.error) {
-        pushToast(status.error, 'error')
+        pushToast(formatUserError(status.error, '外部播放器运行异常'), 'error')
       }
-      if (status.autoSyncedToBgm && !syncedNotifiedRef.current) {
-        syncedNotifiedRef.current = true
-        pushToast('MPV 观看进度已达阈值，已自动同步标记 Bangumi 已看', 'success')
+      if (!status.running) {
+        void queryClient.invalidateQueries({ queryKey: ['anime', 'history'] })
+        void queryClient.invalidateQueries({ queryKey: ['dashboard', 'summary'] })
       }
     })
     return unsubscribe
-  }, [pushToast])
+  }, [pushToast, queryClient])
 
-  // 监听内置 BT 边下边播状态推送
+  // 监听在线片源缓冲状态推送
   useEffect(() => {
     if (typeof window.api?.anime?.getBtStreamStatus !== 'function') return
     void window.api.anime.getBtStreamStatus().then(setBtStatus)
@@ -144,14 +358,73 @@ export function PlayerPage() {
     return unsubscribe
   }, [])
 
-  // 节流保存观看进度（每 10 秒）
+  // 释放外挂字幕 Blob URL
+  useEffect(() => {
+    return () => {
+      if (subtitleTrack?.url) {
+        URL.revokeObjectURL(subtitleTrack.url)
+      }
+    }
+  }, [subtitleTrack])
+
+  // 切换视频时清理旧字幕与同步已看标记
+  useEffect(() => {
+    setSubtitleTrack((prev) => {
+      if (prev?.url) URL.revokeObjectURL(prev.url)
+      return null
+    })
+    const curTarget = mediaTargetRef.current
+    const curEpItem =
+      curTarget?.playlist &&
+      typeof curTarget.activePlaylistIndex === 'number' &&
+      curTarget.activePlaylistIndex >= 0
+        ? curTarget.playlist[curTarget.activePlaylistIndex]
+        : undefined
+    setMarkedWatched(Boolean(curEpItem?.watched))
+    setCurrentTime(0)
+    setDuration(0)
+    setBufferedEnd(0)
+    setIsPlaying(false)
+    setIsBuffering(false)
+  }, [playKey])
+
+  // 控制 video 原生 textTrack 显隐
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video || !subtitleTrack) return
+    const syncTrackMode = () => {
+      for (let i = 0; i < video.textTracks.length; i++) {
+        video.textTracks[i].mode = subtitleEnabled ? 'showing' : 'hidden'
+      }
+    }
+    syncTrackMode()
+    const id = window.setTimeout(syncTrackMode, 150)
+    return () => window.clearTimeout(id)
+  }, [subtitleTrack, subtitleEnabled, playKey])
+
+  // 节流保存本地观看进度（每 10 秒，或切集/暂停/关闭时立即写入）
   const persistProgress = useCallback(
-    async (force = false) => {
-      if (!mediaTarget?.bangumiSubjectId || !mediaTarget?.episodeId) return
+    async (
+      force = false,
+      override?: {
+        positionSec?: number
+        durationSec?: number
+        target?: PlayerMediaTarget | null
+      }
+    ) => {
+      const target = override?.target ?? mediaTargetRef.current
+      if (!target?.bangumiSubjectId || !target?.episodeId) return
       const video = videoRef.current
-      if (!video) return
-      const pos = video.currentTime || 0
-      const dur = video.duration || 0
+      if (!override && (!video || !hasSeekedInitialRef.current)) return
+
+      const pos =
+        typeof override?.positionSec === 'number'
+          ? override.positionSec
+          : video?.currentTime || 0
+      const dur =
+        typeof override?.durationSec === 'number'
+          ? override.durationSec
+          : video?.duration || 0
       if (!Number.isFinite(dur) || dur <= 0) return
 
       const now = Date.now()
@@ -159,42 +432,66 @@ export function PlayerPage() {
       lastSavedAtRef.current = now
 
       try {
-        const res = await window.api.player.saveWatchProgress({
-          bangumiSubjectId: mediaTarget.bangumiSubjectId,
-          episodeId: mediaTarget.episodeId,
-          episodeSort: mediaTarget.episodeSort ?? null,
-          lastSourceId: mediaTarget.sourceId ?? null,
-          lastChannel: mediaTarget.channelName ?? null,
+        await window.api.player.saveWatchProgress({
+          bangumiSubjectId: target.bangumiSubjectId,
+          episodeId: target.episodeId,
+          episodeSort: target.episodeSort ?? null,
+          lastSourceId: target.sourceId ?? null,
+          lastChannel: target.channelName ?? null,
           positionSec: pos,
           durationSec: dur
         })
-        if (res.autoSyncedToBgm && !syncedNotifiedRef.current) {
-          syncedNotifiedRef.current = true
-          pushToast('已达观看阈值，已自动同步标记 Bangumi 本话已看', 'success')
-        } else if (res.syncError) {
-          pushToast(res.syncError, 'error')
+
+        void queryClient.invalidateQueries({ queryKey: ['anime', 'history'] })
+        void queryClient.invalidateQueries({ queryKey: ['dashboard', 'summary'] })
+
+        const completedNow =
+          dur > 30 && (pos / dur >= watchedThreshold || dur - pos <= 30)
+        if (completedNow) {
+          setMarkedWatched(true)
+        }
+        const latest = mediaTargetRef.current
+        if (
+          latest &&
+          latest.episodeId === target.episodeId &&
+          latest.playlist &&
+          typeof latest.activePlaylistIndex === 'number' &&
+          latest.activePlaylistIndex >= 0
+        ) {
+          const curItem = latest.playlist[latest.activePlaylistIndex]
+          if (curItem && completedNow && !curItem.watched) {
+            const nextList = latest.playlist.map((ep, i) =>
+              i === latest.activePlaylistIndex
+                ? { ...ep, watched: true, savedPositionSec: pos, savedDurationSec: dur }
+                : ep
+            )
+            updateMediaTarget({ playlist: nextList })
+          }
         }
       } catch {
         // 静默忽略单次写入错误
       }
     },
-    [mediaTarget, pushToast]
+    [queryClient, watchedThreshold, updateMediaTarget]
   )
 
-  // 加载视频流（hls.js / 原生 <video> + 防盗链 Header 注入）
+  // 加载视频流
+  const mediaUrl = mediaTarget?.url
   useEffect(() => {
     const video = videoRef.current
-    if (!video || !mediaTarget?.url) return
+    const target = mediaTargetRef.current
+    if (!video || !target?.url) return
 
     let disposed = false
     setStreamError(null)
     setStreamReady(false)
-    syncedNotifiedRef.current = false
+    setIsBuffering(true)
+    hasSeekedInitialRef.current = false
     lastSavedAtRef.current = 0
 
     const startPlayback = async () => {
-      if (mediaTarget.headers && /^https?:\/\//i.test(mediaTarget.url)) {
-        await window.api.player.setStreamHeaders(mediaTarget.url, mediaTarget.headers)
+      if (target.headers && /^https?:\/\//i.test(target.url)) {
+        await window.api.player.setStreamHeaders(target.url, target.headers)
       } else {
         await window.api.player.clearStreamHeaders()
       }
@@ -206,19 +503,34 @@ export function PlayerPage() {
         hlsRef.current = null
       }
 
-      const isHls =
-        mediaTarget.isHls ?? /\.m3u8(\?|#|$)/i.test(mediaTarget.url)
+      const isHls = target.isHls ?? /\.m3u8(\?|#|$)/i.test(target.url)
 
       const seekToStart = () => {
+        let initialPos = 0
         if (
-          typeof mediaTarget.startPositionSec === 'number' &&
-          mediaTarget.startPositionSec > 2 &&
+          typeof target.startPositionSec === 'number' &&
+          target.startPositionSec > 2 &&
           video.duration &&
-          mediaTarget.startPositionSec < video.duration - 5
+          target.startPositionSec < video.duration - 5
         ) {
-          video.currentTime = mediaTarget.startPositionSec
+          video.currentTime = target.startPositionSec
+          initialPos = target.startPositionSec
         }
+        hasSeekedInitialRef.current = true
+        video.volume = volume
+        video.muted = muted
+        video.playbackRate = playbackRate
+        const validDur = Number.isFinite(video.duration) ? video.duration : 0
+        setDuration(validDur)
         setStreamReady(true)
+        setIsBuffering(false)
+        if (validDur > 0) {
+          void persistProgress(true, {
+            positionSec: initialPos,
+            durationSec: validDur,
+            target
+          })
+        }
         void video.play().catch(() => {
           // 忽略自动播放策略限制
         })
@@ -231,30 +543,30 @@ export function PlayerPage() {
           backBufferLength: 60
         })
         hlsRef.current = hls
-        hls.loadSource(mediaTarget.url)
+        hls.loadSource(target.url)
         hls.attachMedia(video)
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           if (!disposed) seekToStart()
         })
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (data.fatal && !disposed) {
-            setStreamError(
-              `HLS 播放出错 (${data.details})，可尝试切换其他线路或改用外部 MPV 播放`
-            )
+            setIsBuffering(false)
+            setStreamError('当前线路加载失败，可尝试一键换源或使用外部播放器打开。')
           }
         })
       } else {
-        video.src = mediaTarget.url
+        video.src = target.url
         video.load()
         video.onloadedmetadata = () => {
           if (!disposed) seekToStart()
         }
         video.onerror = () => {
           if (!disposed) {
+            setIsBuffering(false)
             setStreamError(
-              mediaTarget.btSessionId
-                ? '内置播放器无法直接解码该视频编码（常见于 10bit HEVC MKV）。你可以选择同番的 MP4 字幕组源、或打开缓存目录用系统播放器观看。'
-                : '内置浏览器无法直接解码该流或容器格式（如 MKV/HEVC），可尝试切换 MP4 源或使用外部播放器打开。'
+              target.btSessionId
+                ? '内置播放器暂不支持该片源的画面编码。可以点击「一键换源」挑选 MP4 片源，或用外部播放器直接观看。'
+                : '当前视频格式暂无法在内置播放器中直接播放，可尝试换源或使用外部播放器打开。'
             )
           }
         }
@@ -265,7 +577,14 @@ export function PlayerPage() {
 
     return () => {
       disposed = true
-      void persistProgress(true)
+      if (hasSeekedInitialRef.current && video.duration > 0) {
+        void persistProgress(true, {
+          positionSec: video.currentTime || 0,
+          durationSec: video.duration,
+          target
+        })
+      }
+      hasSeekedInitialRef.current = false
       if (hlsRef.current) {
         hlsRef.current.destroy()
         hlsRef.current = null
@@ -277,9 +596,10 @@ export function PlayerPage() {
       video.load()
       void window.api.player.clearStreamHeaders()
     }
-  }, [mediaTarget, playKey, persistProgress])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mediaUrl, playKey, persistProgress])
 
-  // 应用窗口关闭前兜底保存当前观看进度
+  // 应用窗口关闭前兜底保存观看进度
   useEffect(() => {
     const onBeforeUnload = () => {
       void persistProgress(true)
@@ -288,12 +608,19 @@ export function PlayerPage() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
   }, [persistProgress])
 
-  // 播放倍速同步
+  // 同步倍速与音量
   useEffect(() => {
-    if (videoRef.current) {
+    if (videoRef.current && !holdSpeedActive) {
       videoRef.current.playbackRate = playbackRate
     }
-  }, [playbackRate])
+  }, [playbackRate, holdSpeedActive])
+
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.volume = volume
+      videoRef.current.muted = muted
+    }
+  }, [volume, muted])
 
   // 加载弹幕
   const loadDanmakuForEpisode = useCallback(
@@ -304,13 +631,12 @@ export function PlayerPage() {
         setSelectedDanmakuEpId(episodeId)
         setDanmakuItems(res.items)
         setDanmakuFromCache(res.fromCache)
-        pushToast(
-          `已加载 ${res.count} 条弹幕${res.fromCache ? '（本地缓存）' : ''}`,
-          'success'
-        )
+        if (forceRefresh) {
+          pushToast(`已刷新 ${res.count} 条弹幕`, 'success')
+        }
       } catch (err) {
         pushToast(
-          err instanceof Error ? `拉取弹幕失败：${err.message}` : '拉取弹幕失败',
+          formatUserError(err, '获取弹幕失败，请检查网络连接', '获取弹幕失败'),
           'error'
         )
       } finally {
@@ -334,7 +660,7 @@ export function PlayerPage() {
       } catch (err) {
         if (!autoSelectFirst) {
           pushToast(
-            err instanceof Error ? `搜索弹幕失败：${err.message}` : '搜索弹幕失败',
+            formatUserError(err, '搜索弹幕失败，请检查网络连接', '搜索弹幕失败'),
             'error'
           )
         }
@@ -345,7 +671,7 @@ export function PlayerPage() {
     [loadDanmakuForEpisode, pushToast]
   )
 
-  // 当切换媒体目标时自动尝试匹配弹弹play 弹幕
+  // 当切换视频时自动匹配弹幕
   useEffect(() => {
     setDanmakuItems([])
     setDanmakuMatches([])
@@ -353,14 +679,589 @@ export function PlayerPage() {
     if (!mediaTarget?.title) return
 
     setDanmakuSearchText(mediaTarget.title)
+    if (!useAppStore.getState().danmaku.autoMatch) return
     const epHint =
       typeof mediaTarget.episodeSort === 'number'
         ? String(mediaTarget.episodeSort)
         : mediaTarget.episodeTitle
     void searchDanmaku(mediaTarget.title, epHint, true)
-  }, [mediaTarget, searchDanmaku])
+  }, [mediaTarget?.title, mediaTarget?.episodeSort, mediaTarget?.episodeTitle, searchDanmaku])
 
-  // 一键切换外部 MPV
+  // 播放列表上下文
+  const playlist = useMemo(() => mediaTarget?.playlist || [], [mediaTarget?.playlist])
+  const activePlaylistIndex = mediaTarget?.activePlaylistIndex ?? -1
+  const hasPrevEpisode = playlist.length > 1 && activePlaylistIndex > 0
+  const hasNextEpisode =
+    playlist.length > 1 &&
+    activePlaylistIndex >= 0 &&
+    activePlaylistIndex < playlist.length - 1
+
+  // 缓存换源面板新搜到的片源，供后续选集切集直接复用
+  const handleCacheBtResources = useCallback(
+    (incoming: BtResourceItem[]) => {
+      const target = mediaTargetRef.current
+      if (!target || incoming.length === 0) return
+      const merged = mergeBtResourceItems(target.btSourceContext?.cachedItems, incoming)
+      updateMediaTarget({
+        btSourceContext: {
+          keyword: target.btSourceContext?.keyword || target.title,
+          ...target.btSourceContext,
+          cachedItems: merged
+        }
+      })
+    },
+    [updateMediaTarget]
+  )
+
+  // 切换选集
+  const handleSelectPlaylistItem = useCallback(
+    async (index: number) => {
+      if (!mediaTarget || index < 0 || index >= playlist.length) return
+      if (index === activePlaylistIndex) return
+      const item: PlayerPlaylistItem = playlist[index]
+      setSwitchingPlaylistIndex(index)
+      void persistProgress(true)
+
+      // 记录当前集最新观看位置到分集列表，方便切回来时继续看
+      const curPos = videoRef.current?.currentTime || 0
+      const curDur = videoRef.current?.duration || 0
+      const updatedPlaylist =
+        activePlaylistIndex >= 0 && Number.isFinite(curDur) && curDur > 0
+          ? playlist.map((ep, i) =>
+              i === activePlaylistIndex
+                ? {
+                    ...ep,
+                    savedPositionSec: curPos,
+                    savedDurationSec: curDur
+                  }
+                : ep
+            )
+          : playlist
+
+      const resumeSec =
+        typeof item.savedPositionSec === 'number' &&
+        item.savedPositionSec > 2 &&
+        (!item.savedDurationSec || item.savedPositionSec < item.savedDurationSec - 5)
+          ? item.savedPositionSec
+          : 0
+
+      try {
+        // 情况 A：同种子包内的多集文件
+        if (typeof item.btFileIndex === 'number') {
+          const res = await window.api.anime.selectBtStreamFile(item.btFileIndex)
+          openInPlayer({
+            ...mediaTarget,
+            episodeTitle: item.episodeTitle || res.fileName,
+            episodeId: item.episodeId ?? mediaTarget.episodeId,
+            episodeSort: item.episodeSort ?? undefined,
+            url: res.streamUrl,
+            btFileName: res.fileName,
+            startPositionSec: resumeSec,
+            playlist: updatedPlaylist,
+            activePlaylistIndex: index
+          })
+          showOsd(`正在播放：${item.episodeTitle || res.fileName}`)
+          return
+        }
+
+        // 情况 B：已知直链 / 本地视频
+        if (item.url) {
+          if (btStatus.active) {
+            void window.api.anime.stopBtStream(false).catch(() => {})
+          }
+          openInPlayer({
+            ...mediaTarget,
+            title: item.title || mediaTarget.title,
+            episodeTitle: item.episodeTitle,
+            url: item.url,
+            localFilePath: item.localFilePath,
+            isHls: item.isHls,
+            headers: item.headers,
+            bangumiSubjectId: item.bangumiSubjectId ?? mediaTarget.bangumiSubjectId,
+            episodeId: item.episodeId,
+            episodeSort: item.episodeSort,
+            sourceId: item.sourceId ?? mediaTarget.sourceId,
+            channelName: item.channelName ?? mediaTarget.channelName,
+            startPositionSec: resumeSec,
+            btSessionId: undefined,
+            btMagnetUrl: undefined,
+            btCacheDir: undefined,
+            btFileName: undefined,
+            playlist: updatedPlaylist,
+            activePlaylistIndex: index
+          })
+          showOsd(`正在播放：${item.episodeTitle || item.title}`)
+          return
+        }
+
+        // 情况 C：自定义在线源剧集，需要动态解析播放地址
+        if (item.sourceId && item.sourcePageUrl) {
+          pushToast(`正在准备 ${item.episodeTitle || item.title}...`, 'info')
+          const resolved = await window.api.anime.resolveStream(
+            item.sourceId,
+            item.sourcePageUrl
+          )
+          if (btStatus.active) {
+            void window.api.anime.stopBtStream(false).catch(() => {})
+          }
+          openInPlayer({
+            ...mediaTarget,
+            title: item.title || mediaTarget.title,
+            episodeTitle: item.episodeTitle,
+            url: resolved.url,
+            isHls: resolved.isHls,
+            headers: resolved.headers,
+            bangumiSubjectId: item.bangumiSubjectId ?? mediaTarget.bangumiSubjectId,
+            episodeId: item.episodeId,
+            episodeSort: item.episodeSort,
+            sourceId: item.sourceId,
+            channelName: item.channelName ?? mediaTarget.channelName,
+            startPositionSec: resumeSec,
+            btSessionId: undefined,
+            btMagnetUrl: undefined,
+            btCacheDir: undefined,
+            btFileName: undefined,
+            playlist: updatedPlaylist,
+            activePlaylistIndex: index
+          })
+          return
+        }
+
+        // 情况 D：在线追番字幕组片源（自动匹配当前字幕组与目标集数）
+        if (item.btAutoResolve) {
+          const targetSort = typeof item.episodeSort === 'number' ? item.episodeSort : null
+          const epLabel = item.episodeTitle || (targetSort !== null ? `第 ${targetSort} 集` : item.title)
+
+          // 优先 1：如果当前已经打开的是合集包且里面正好包含目标集，直接秒切内部文件
+          if (btStatus.active && targetSort !== null) {
+            const btVideoFiles = btStatus.files.filter((f) => f.isVideo)
+            if (btVideoFiles.length > 1) {
+              const inPackFile = btVideoFiles.find((f) => f.episodeGuess === targetSort)
+              if (inPackFile) {
+                const res = await window.api.anime.selectBtStreamFile(inPackFile.index)
+                openInPlayer({
+                  ...mediaTarget,
+                  episodeTitle: epLabel,
+                  episodeId: item.episodeId,
+                  episodeSort: targetSort,
+                  url: res.streamUrl,
+                  btFileName: res.fileName,
+                  startPositionSec: resumeSec,
+                  playlist: updatedPlaylist,
+                  activePlaylistIndex: index
+                })
+                showOsd(`正在播放：${epLabel}`)
+                return
+              }
+            }
+          }
+
+          // 优先 2：从已缓存的同番片源池按当前字幕组偏好挑选
+          const ctx = mediaTarget.btSourceContext
+          const prefs = {
+            subgroup: ctx?.preferredSubgroup ?? mediaTarget.channelName ?? null,
+            resolution: ctx?.preferredResolution ?? null,
+            subtitleLang: ctx?.preferredSubtitleLang ?? null,
+            formatHint: ctx?.preferredFormatHint
+          }
+
+          let mergedCache = ctx?.cachedItems ?? []
+          let picked = pickBestBtResourceForEpisode(mergedCache, targetSort, prefs)
+
+          // 优先 3：缓存里没命中目标集时，自动在线补搜一次
+          if (!picked) {
+            const baseKw = (ctx?.keyword || mediaTarget.title || '').trim()
+            if (baseKw) {
+              pushToast(`正在为「${epLabel}」查找可用片源...`, 'info')
+              const epStr =
+                targetSort !== null
+                  ? targetSort < 10
+                    ? `0${targetSort}`
+                    : String(targetSort)
+                  : ''
+              const searchKw =
+                mergedCache.length > 0 && epStr ? `${baseKw} ${epStr}` : baseKw
+              const searchAltKw =
+                ctx?.altKeyword && mergedCache.length > 0 && epStr
+                  ? `${ctx.altKeyword} ${epStr}`
+                  : ctx?.altKeyword
+
+              const searchRes = await window.api.anime.searchBtResources({
+                keyword: searchKw,
+                altKeyword: searchAltKw,
+                episodeSort: targetSort
+              })
+              if (searchRes.items.length > 0) {
+                mergedCache = mergeBtResourceItems(mergedCache, searchRes.items)
+                updateMediaTarget({
+                  btSourceContext: {
+                    keyword: baseKw,
+                    ...ctx,
+                    cachedItems: mergedCache
+                  }
+                })
+                picked = pickBestBtResourceForEpisode(mergedCache, targetSort, prefs)
+              }
+            }
+          }
+
+          if (!picked) {
+            pushToast(
+              `暂未找到「${epLabel}」的可用片源，可在右侧「换源」中手动搜索`,
+              'info'
+            )
+            if (!drawerOpen) {
+              setDrawerTab('sources')
+              setDrawerOpen(true)
+            }
+            return
+          }
+
+          const targetUrl = picked.torrentUrl || picked.magnetUrl
+          if (!targetUrl) {
+            pushToast('找到的片源缺少有效地址，请尝试在「换源」中挑选其他片源', 'error')
+            return
+          }
+
+          const res = await window.api.anime.startBtStream({
+            magnetOrTorrentUrl: targetUrl,
+            title: picked.title,
+            preferredEpisodeSort: targetSort ?? picked.episodeSort ?? null
+          })
+
+          const usedChannel = picked.subgroup ?? picked.sourceName
+          const switchedSubgroup =
+            Boolean(prefs.subgroup) && !isSameSubgroup(picked.subgroup, prefs.subgroup)
+
+          openInPlayer({
+            ...mediaTarget,
+            title: item.title || mediaTarget.title,
+            episodeTitle: epLabel,
+            url: res.streamUrl,
+            isHls: false,
+            bangumiSubjectId: item.bangumiSubjectId ?? mediaTarget.bangumiSubjectId,
+            episodeId: item.episodeId,
+            episodeSort: targetSort ?? picked.episodeSort ?? undefined,
+            sourceId: `bt:${picked.sourceId}`,
+            channelName: usedChannel,
+            startPositionSec: resumeSec,
+            btSessionId: res.sessionId,
+            btMagnetUrl: res.magnetUrl ?? picked.magnetUrl,
+            btCacheDir: res.cacheDir,
+            btFileName: res.fileName,
+            playlist: updatedPlaylist,
+            activePlaylistIndex: index,
+            btSourceContext: {
+              keyword: ctx?.keyword || mediaTarget.title,
+              ...ctx,
+              cachedItems: mergedCache
+            }
+          })
+
+          if (switchedSubgroup) {
+            pushToast(
+              `当前字幕组暂无本集，已自动切换至「${usedChannel}」播放`,
+              'info'
+            )
+          } else {
+            showOsd(`正在播放：${epLabel}`)
+          }
+        }
+      } catch (err) {
+        pushToast(
+          formatUserError(err, '切换剧集失败，请稍后重试', '切换剧集失败'),
+          'error'
+        )
+      } finally {
+        setSwitchingPlaylistIndex(null)
+      }
+    },
+    [
+      mediaTarget,
+      playlist,
+      activePlaylistIndex,
+      persistProgress,
+      openInPlayer,
+      updateMediaTarget,
+      showOsd,
+      btStatus.active,
+      btStatus.files,
+      drawerOpen,
+      pushToast
+    ]
+  )
+
+  // 播放器内直接换源（同集保留当前观看进度，并记住新的字幕组偏好）
+  const handleSwitchBtSource = useCallback(
+    async (item: BtResourceItem) => {
+      const targetUrl = item.torrentUrl || item.magnetUrl
+      if (!targetUrl) {
+        pushToast('该片源缺少有效地址', 'error')
+        return
+      }
+      const resumePos = videoRef.current?.currentTime || 0
+      setSwitchingSourceId(item.id)
+      try {
+        const existingPlaylist = mediaTarget?.playlist
+        const matchedPlaylistIdx =
+          existingPlaylist &&
+          existingPlaylist.length > 0 &&
+          item.episodeSort !== null
+            ? existingPlaylist.findIndex((p) => p.episodeSort === item.episodeSort)
+            : -1
+
+        const switchingToDifferentEp =
+          matchedPlaylistIdx >= 0 &&
+          typeof mediaTarget?.activePlaylistIndex === 'number' &&
+          matchedPlaylistIdx !== mediaTarget.activePlaylistIndex
+
+        const targetEpFromPlaylist =
+          matchedPlaylistIdx >= 0 ? existingPlaylist![matchedPlaylistIdx] : undefined
+
+        const targetEpSort = switchingToDifferentEp
+          ? targetEpFromPlaylist?.episodeSort ?? item.episodeSort
+          : mediaTarget?.episodeSort ?? item.episodeSort ?? null
+
+        const res = await window.api.anime.startBtStream({
+          magnetOrTorrentUrl: targetUrl,
+          title: item.title || mediaTarget?.title || '在线番剧',
+          preferredEpisodeSort: targetEpSort
+        })
+
+        const videoFiles = res.files.filter((f) => f.isVideo)
+        const btPlaylist: PlayerPlaylistItem[] | undefined =
+          existingPlaylist && existingPlaylist.length > 0
+            ? existingPlaylist
+            : videoFiles.length > 1
+              ? videoFiles.map((f) => ({
+                  id: `bt-${res.sessionId}-${f.index}`,
+                  title: mediaTarget?.title || item.title,
+                  episodeTitle: f.name,
+                  episodeSort: f.episodeGuess ?? undefined,
+                  btFileIndex: f.index
+                }))
+              : undefined
+
+        const btActiveIndex =
+          existingPlaylist && existingPlaylist.length > 0
+            ? matchedPlaylistIdx >= 0
+              ? matchedPlaylistIdx
+              : mediaTarget?.activePlaylistIndex
+            : btPlaylist?.findIndex((p) => p.btFileIndex === res.fileIndex)
+
+        const startPos = switchingToDifferentEp
+          ? targetEpFromPlaylist?.savedPositionSec ?? 0
+          : resumePos > 3
+            ? resumePos
+            : 0
+
+        const prevCtx = mediaTarget?.btSourceContext
+        const mergedCache = mergeBtResourceItems(prevCtx?.cachedItems, [item])
+
+        openInPlayer({
+          title: mediaTarget?.title || item.title,
+          episodeTitle: switchingToDifferentEp
+            ? targetEpFromPlaylist?.episodeTitle || `第 ${item.episodeSort} 集`
+            : mediaTarget?.episodeTitle || res.fileName,
+          url: res.streamUrl,
+          isHls: false,
+          bangumiSubjectId: mediaTarget?.bangumiSubjectId,
+          episodeId: switchingToDifferentEp
+            ? targetEpFromPlaylist?.episodeId
+            : mediaTarget?.episodeId,
+          episodeSort: targetEpSort ?? undefined,
+          sourceId: `bt:${item.sourceId}`,
+          channelName: item.subgroup || item.sourceName,
+          startPositionSec: startPos,
+          btSessionId: res.sessionId,
+          btMagnetUrl: res.magnetUrl ?? item.magnetUrl,
+          btCacheDir: res.cacheDir,
+          btFileName: res.fileName,
+          subjectCoverUrl: mediaTarget?.subjectCoverUrl,
+          btSourceContext: {
+            keyword: prevCtx?.keyword || mediaTarget?.title || item.title,
+            altKeyword: prevCtx?.altKeyword,
+            subjectId: prevCtx?.subjectId ?? mediaTarget?.bangumiSubjectId,
+            preferredSubgroup: item.subgroup ?? prevCtx?.preferredSubgroup ?? null,
+            preferredResolution: item.resolution ?? prevCtx?.preferredResolution ?? null,
+            preferredSubtitleLang:
+              item.subtitleLang ?? prevCtx?.preferredSubtitleLang ?? null,
+            preferredFormatHint:
+              item.formatHint !== 'unknown'
+                ? item.formatHint
+                : prevCtx?.preferredFormatHint,
+            cachedItems: mergedCache
+          },
+          playlist: btPlaylist,
+          activePlaylistIndex:
+            typeof btActiveIndex === 'number' && btActiveIndex >= 0
+              ? btActiveIndex
+              : undefined
+        })
+        pushToast(
+          !switchingToDifferentEp && resumePos > 3
+            ? `已切换片源，将从 ${formatTime(resumePos)} 继续播放`
+            : `已切换至「${item.subgroup || item.sourceName}」播放`,
+          'success'
+        )
+      } catch (err) {
+        pushToast(
+          formatUserError(err, '切换片源失败，请尝试其他片源', '切换片源失败'),
+          'error'
+        )
+      } finally {
+        setSwitchingSourceId(null)
+      }
+    },
+    [mediaTarget, openInPlayer, pushToast]
+  )
+
+  // 播放/暂停
+  const togglePlay = useCallback(() => {
+    const video = videoRef.current
+    if (!video || !mediaTarget) return
+    if (video.paused || video.ended) {
+      void video.play().catch(() => {})
+    } else {
+      video.pause()
+    }
+    bumpHudActivity()
+  }, [mediaTarget, bumpHudActivity])
+
+  // 跳转指定秒数
+  const seekTo = useCallback(
+    (targetSec: number, osdLabel?: string) => {
+      const video = videoRef.current
+      if (!video) return
+      const maxDur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : duration
+      const clamped = Math.max(0, maxDur > 0 ? Math.min(maxDur, targetSec) : targetSec)
+      video.currentTime = clamped
+      setCurrentTime(clamped)
+      if (osdLabel) showOsd(osdLabel)
+      bumpHudActivity()
+    },
+    [duration, showOsd, bumpHudActivity]
+  )
+
+  // 跳过片头 +85s
+  const handleSkipOp = useCallback(() => {
+    const video = videoRef.current
+    if (!video) return
+    seekTo((video.currentTime || 0) + 85, '跳过片头 +85 秒')
+  }, [seekTo])
+
+  // 全屏切换
+  const toggleFullscreen = useCallback(async () => {
+    const el = containerRef.current
+    if (!el) return
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen()
+      } else {
+        await el.requestFullscreen()
+      }
+    } catch {
+      // 忽略系统限制
+    }
+  }, [])
+
+  // 画中画
+  const togglePiP = useCallback(async () => {
+    const video = videoRef.current
+    if (!video) return
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture()
+      } else if (typeof video.requestPictureInPicture === 'function') {
+        await video.requestPictureInPicture()
+      } else {
+        pushToast('当前环境不支持画中画', 'info')
+      }
+    } catch {
+      pushToast('请先开始播放视频后再开启画中画', 'info')
+    }
+  }, [pushToast])
+
+  // 截图保存 PNG
+  const handleScreenshot = useCallback(() => {
+    const video = videoRef.current
+    if (!video || video.videoWidth <= 0 || video.videoHeight <= 0) {
+      pushToast('画面尚未就绪，暂无法截图', 'info')
+      return
+    }
+    try {
+      const canvas = document.createElement('canvas')
+      canvas.width = video.videoWidth
+      canvas.height = video.videoHeight
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+      const dataUrl = canvas.toDataURL('image/png')
+      const a = document.createElement('a')
+      const safeName = (mediaTarget?.title || 'kohaku').replace(/[\\/:*?"<>|]/g, '_')
+      a.href = dataUrl
+      a.download = `${safeName}-${formatTime(video.currentTime).replace(/:/g, '-')}.png`
+      a.click()
+      showOsd('已保存画面截图')
+    } catch {
+      pushToast('当前在线片源受保护限制，暂不支持直接截图', 'info')
+    }
+  }, [mediaTarget?.title, pushToast, showOsd])
+
+  // 循环画面比例
+  const handleCycleAspect = useCallback(() => {
+    setAspectMode((prev) => {
+      const next = ASPECT_CYCLE[(ASPECT_CYCLE.indexOf(prev) + 1) % ASPECT_CYCLE.length]
+      showOsd(`画面比例：${ASPECT_LABELS[next]}`)
+      return next
+    })
+  }, [showOsd])
+
+  // 发送本地实时弹幕
+  const handleSendDanmaku = useCallback(() => {
+    const text = danmakuInput.trim()
+    if (!text) return
+    const videoTime = videoRef.current?.currentTime || 0
+    const item: DanmakuItem = {
+      time: Math.max(0, videoTime - (danmakuSettings.timeOffsetSec || 0)),
+      mode: 'scroll',
+      color: '#ffffff',
+      text
+    }
+    if (!danmakuSettings.enabled) {
+      updateDanmakuSettings({ enabled: true })
+    }
+    setDanmakuItems((prev) => [...prev, item])
+    setLiveDanmaku({ id: Date.now(), item })
+    setDanmakuInput('')
+    showOsd('弹幕已发送')
+  }, [danmakuInput, danmakuSettings, updateDanmakuSettings, showOsd])
+
+  // 加载本地字幕文件 (.srt / .ass / .vtt)
+  const handleSubtitleFilePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    try {
+      const parsed = await createSubtitleTrackUrl(file)
+      if (parsed.cueCount === 0) {
+        URL.revokeObjectURL(parsed.url)
+        pushToast('未能识别该字幕文件内容，请确认是有效的 .srt / .ass / .vtt 文件', 'error')
+        return
+      }
+      setSubtitleTrack((prev) => {
+        if (prev?.url) URL.revokeObjectURL(prev.url)
+        return parsed
+      })
+      setSubtitleEnabled(true)
+      setActivePopover(null)
+      pushToast(`已加载外挂字幕：${parsed.label}（${parsed.cueCount} 条）`, 'success')
+    } catch {
+      pushToast('读取字幕文件失败', 'error')
+    }
+  }
+
+  // 一键切换外部播放器 (MPV)
   const handleSwitchToMpv = async () => {
     if (!mediaTarget) return
     const currentPos = videoRef.current?.currentTime ?? mediaTarget.startPositionSec ?? 0
@@ -382,14 +1283,10 @@ export function PlayerPage() {
         channelName: mediaTarget.channelName
       })
       setMpvStatus(status)
-      pushToast('已移交外部 MPV 播放，主进程正在实时监听进度', 'success')
+      pushToast('已交给外部播放器播放，将继续自动记录观看进度', 'success')
     } catch (err) {
       setMpvStatus({ running: false, positionSec: 0, durationSec: 0 })
-      const msg =
-        err instanceof Error
-          ? err.message.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '')
-          : '启动 MPV 失败'
-      pushToast(msg, 'error')
+      pushToast(formatUserError(err, '启动外部播放器失败，请在设置中检查路径'), 'error')
     }
   }
 
@@ -397,7 +1294,6 @@ export function PlayerPage() {
     try {
       const picked = await window.api.player.pickLocalVideo()
       if (!picked) return
-
       if (btStatus.active) {
         setBtStatus((prev) => ({
           ...prev,
@@ -409,7 +1305,6 @@ export function PlayerPage() {
         }))
         void window.api.anime.stopBtStream(false).catch(() => {})
       }
-
       const cleanTitle = picked.fileName.replace(/\.[^.]+$/, '') || '本地视频'
       openInPlayer({
         title: cleanTitle,
@@ -417,27 +1312,25 @@ export function PlayerPage() {
         localFilePath: picked.filePath,
         isHls: false
       })
-      setShowQuickOpen(false)
     } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '')
-          : '打开本地视频失败'
-      pushToast(msg, 'error')
+      pushToast(formatUserError(err, '打开本地视频失败，请重试'), 'error')
     }
   }
 
-  const handleOpenCustomUrl = async () => {
-    const url = customUrl.trim()
+  const handleOpenCustomUrl = async (input: {
+    url: string
+    title: string
+    referer: string
+  }) => {
+    const url = input.url.trim()
     if (/^magnet:\?/i.test(url) || /\.torrent(\?|#|$)/i.test(url)) {
-      setBtStartingCustom(true)
       try {
         const res = await window.api.anime.startBtStream({
           magnetOrTorrentUrl: url,
-          title: customTitle.trim() || 'BT 磁力视频'
+          title: input.title.trim() || '在线视频'
         })
         openInPlayer({
-          title: customTitle.trim() || res.fileName,
+          title: input.title.trim() || res.fileName,
           episodeTitle: res.fileName,
           url: res.streamUrl,
           isHls: false,
@@ -446,18 +1339,15 @@ export function PlayerPage() {
           btCacheDir: res.cacheDir,
           btFileName: res.fileName
         })
-        setShowQuickOpen(false)
-        pushToast(`已建立 BT 流：${res.fileName}`, 'success')
+        pushToast(`已开始缓冲：${res.fileName}`, 'success')
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : '解析磁力/种子失败', 'error')
-      } finally {
-        setBtStartingCustom(false)
+        pushToast(formatUserError(err, '解析视频链接失败，请检查链接是否有效'), 'error')
       }
       return
     }
 
     if (!/^https?:\/\//i.test(url)) {
-      pushToast('请输入有效的视频流 URL（.m3u8 / .mp4）或磁力链接（magnet:?）', 'error')
+      pushToast('请输入有效的视频链接或磁力链接', 'error')
       return
     }
     if (btStatus.active) {
@@ -472,21 +1362,28 @@ export function PlayerPage() {
       void window.api.anime.stopBtStream(false).catch(() => {})
     }
     openInPlayer({
-      title: customTitle.trim() || '在线视频流',
+      title: input.title.trim() || '在线视频',
       url,
       isHls: /\.m3u8(\?|#|$)/i.test(url),
-      headers: customReferer.trim() ? { referer: customReferer.trim() } : undefined
+      headers: input.referer.trim() ? { referer: input.referer.trim() } : undefined
     })
-    setShowQuickOpen(false)
   }
 
-  const handleCloseVideo = async () => {
-    void persistProgress(true)
+  const handleCloseVideo = useCallback(async () => {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => {})
+    }
+    const video = videoRef.current
+    const closingTarget = mediaTargetRef.current
+    const closingPos = video?.currentTime || 0
+    const closingDur = video?.duration || 0
+    const shouldSave = hasSeekedInitialRef.current && Number.isFinite(closingDur) && closingDur > 0
+    hasSeekedInitialRef.current = false
+
     if (hlsRef.current) {
       hlsRef.current.destroy()
       hlsRef.current = null
     }
-    const video = videoRef.current
     if (video) {
       video.onloadedmetadata = null
       video.onerror = null
@@ -494,13 +1391,20 @@ export function PlayerPage() {
       video.removeAttribute('src')
       video.load()
     }
+    if (shouldSave) {
+      await persistProgress(true, {
+        positionSec: closingPos,
+        durationSec: closingDur,
+        target: closingTarget
+      })
+    }
     const wasBt = Boolean(mediaTarget?.btSessionId)
     setStreamError(null)
     setStreamReady(false)
     setDanmakuItems([])
     setDanmakuMatches([])
     setSelectedDanmakuEpId(null)
-    clearMediaTarget()
+    closePlayer()
     void window.api.player.clearStreamHeaders()
 
     if (wasBt || btStatus.active) {
@@ -515,10 +1419,10 @@ export function PlayerPage() {
       try {
         await window.api.anime.stopBtStream(false)
       } catch {
-        // 忽略后台已停止的情况
+        // 忽略后台已停止
       }
     }
-  }
+  }, [persistProgress, mediaTarget?.btSessionId, closePlayer, btStatus.active])
 
   const handleSelectBtFile = async (fileIndex: number) => {
     if (!mediaTarget) return
@@ -531,14 +1435,13 @@ export function PlayerPage() {
         btFileName: res.fileName,
         startPositionSec: 0
       })
-      pushToast(`已切换至种子内文件：${res.fileName}`, 'success')
+      pushToast(`已切换视频：${res.fileName}`, 'success')
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '切换文件失败', 'error')
+      pushToast(formatUserError(err, '切换视频失败，请稍后重试'), 'error')
     }
   }
 
   const handleStopBtStream = async (removeCache: boolean) => {
-    // 若当前正在播放该 BT 流，立即中断 <video> 解析并清空播放状态，避免流关闭后误触发解码失败提示
     if (mediaTarget?.btSessionId) {
       const video = videoRef.current
       if (video) {
@@ -550,7 +1453,7 @@ export function PlayerPage() {
       }
       setStreamError(null)
       setStreamReady(false)
-      clearMediaTarget()
+      closePlayer()
     }
     setBtStatus((prev) => ({
       ...prev,
@@ -563,620 +1466,1040 @@ export function PlayerPage() {
 
     try {
       await window.api.anime.stopBtStream(removeCache)
-      pushToast(removeCache ? '已停止 BT 流并清理缓存' : '已停止 BT 流', 'info')
+      pushToast(removeCache ? '已停止并清理视频缓存' : '已停止播放', 'info')
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '停止 BT 失败', 'error')
+      pushToast(formatUserError(err, '停止播放失败，请稍后重试'), 'error')
     }
   }
 
+  // 全套快捷键（仅当播放器浮层处于展开态时响应）
+  useEffect(() => {
+    if (!isOpen) return
+
+    const restoreHoldSpeed = () => {
+      if (rightHoldTimerRef.current) {
+        window.clearTimeout(rightHoldTimerRef.current)
+        rightHoldTimerRef.current = null
+      }
+      if (rightHoldTriggeredRef.current) {
+        rightHoldTriggeredRef.current = false
+        setHoldSpeedActive(false)
+        if (videoRef.current) {
+          videoRef.current.playbackRate = savedRateBeforeHoldRef.current
+        }
+      }
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isEditableElement(e.target)) return
+
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        if (document.fullscreenElement) {
+          void document.exitFullscreen()
+        } else if (activePopover) {
+          setActivePopover(null)
+        } else {
+          void handleCloseVideo()
+        }
+        return
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+
+      switch (e.key) {
+        case ' ':
+        case 'k':
+        case 'K':
+          e.preventDefault()
+          togglePlay()
+          break
+        case 'ArrowLeft':
+          e.preventDefault()
+          seekTo((videoRef.current?.currentTime || 0) - 5, '快退 5 秒')
+          break
+        case 'ArrowRight':
+          e.preventDefault()
+          if (e.repeat) break
+          rightHoldTriggeredRef.current = false
+          savedRateBeforeHoldRef.current = playbackRate
+          rightHoldTimerRef.current = window.setTimeout(() => {
+            rightHoldTriggeredRef.current = true
+            setHoldSpeedActive(true)
+            if (videoRef.current) {
+              videoRef.current.playbackRate = 2.0
+            }
+          }, 260)
+          break
+        case 'ArrowUp': {
+          e.preventDefault()
+          const nextVol = Math.min(1, Number((volume + 0.05).toFixed(2)))
+          setMuted(false)
+          setVolume(nextVol)
+          showOsd(`音量 ${Math.round(nextVol * 100)}%`)
+          break
+        }
+        case 'ArrowDown': {
+          e.preventDefault()
+          const nextVol = Math.max(0, Number((volume - 0.05).toFixed(2)))
+          setVolume(nextVol)
+          if (nextVol === 0) setMuted(true)
+          showOsd(`音量 ${Math.round(nextVol * 100)}%`)
+          break
+        }
+        case 'm':
+        case 'M':
+          e.preventDefault()
+          setMuted((prev) => {
+            showOsd(!prev ? '已静音' : `音量 ${Math.round(volume * 100)}%`)
+            return !prev
+          })
+          break
+        case 'f':
+        case 'F':
+          e.preventDefault()
+          void toggleFullscreen()
+          break
+        case 'd':
+        case 'D':
+          e.preventDefault()
+          updateDanmakuSettings({ enabled: !danmakuSettings.enabled })
+          showOsd(danmakuSettings.enabled ? '弹幕已关闭' : '弹幕已开启')
+          break
+        case 's':
+        case 'S':
+          e.preventDefault()
+          handleSkipOp()
+          break
+        case 'n':
+        case 'N':
+          if (hasNextEpisode) {
+            e.preventDefault()
+            void handleSelectPlaylistItem(activePlaylistIndex + 1)
+          }
+          break
+        case 'p':
+        case 'P':
+          if (hasPrevEpisode) {
+            e.preventDefault()
+            void handleSelectPlaylistItem(activePlaylistIndex - 1)
+          }
+          break
+      }
+    }
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key !== 'ArrowRight') return
+      if (rightHoldTimerRef.current) {
+        window.clearTimeout(rightHoldTimerRef.current)
+        rightHoldTimerRef.current = null
+      }
+      if (rightHoldTriggeredRef.current) {
+        restoreHoldSpeed()
+      } else if (!isEditableElement(e.target)) {
+        seekTo((videoRef.current?.currentTime || 0) + 5, '快进 5 秒')
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', restoreHoldSpeed)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', restoreHoldSpeed)
+      restoreHoldSpeed()
+    }
+  }, [
+    isOpen,
+    activePopover,
+    handleCloseVideo,
+    togglePlay,
+    seekTo,
+    playbackRate,
+    volume,
+    showOsd,
+    toggleFullscreen,
+    danmakuSettings.enabled,
+    updateDanmakuSettings,
+    handleSkipOp,
+    hasNextEpisode,
+    hasPrevEpisode,
+    handleSelectPlaylistItem,
+    activePlaylistIndex
+  ])
+
+  // 进度条指针计算
+  const computeTimeFromPointer = (clientX: number): { sec: number; pct: number } => {
+    const bar = progressBarRef.current
+    if (!bar || duration <= 0) return { sec: 0, pct: 0 }
+    const rect = bar.getBoundingClientRect()
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)))
+    return { sec: ratio * duration, pct: ratio * 100 }
+  }
+
+  const handleProgressPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (duration <= 0) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const { sec } = computeTimeFromPointer(e.clientX)
+    setIsSeeking(true)
+    setSeekPreviewSec(sec)
+  }
+
+  const handleProgressPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const { sec, pct } = computeTimeFromPointer(e.clientX)
+    setHoverTimeSec(sec)
+    setHoverPercent(pct)
+    if (isSeeking) {
+      setSeekPreviewSec(sec)
+    }
+  }
+
+  const handleProgressPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isSeeking) return
+    const { sec } = computeTimeFromPointer(e.clientX)
+    setIsSeeking(false)
+    seekTo(sec)
+  }
+
+  // 单击暂停/播放，双击全屏
+  const handleStageClick = () => {
+    if (activePopover) {
+      setActivePopover(null)
+      return
+    }
+    if (clickTimerRef.current) {
+      window.clearTimeout(clickTimerRef.current)
+      clickTimerRef.current = null
+      void toggleFullscreen()
+      return
+    }
+    clickTimerRef.current = window.setTimeout(() => {
+      clickTimerRef.current = null
+      togglePlay()
+    }, 210)
+  }
+
+  const displayTime = isSeeking ? seekPreviewSec : currentTime
+  const playedPercent = duration > 0 ? Math.min(100, (displayTime / duration) * 100) : 0
+  const bufferedPercent = duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0
+
+  const videoClassName =
+    aspectMode === 'fill'
+      ? 'h-full w-full object-cover'
+      : aspectMode === '16:9'
+        ? 'aspect-video max-h-full max-w-full object-fill'
+        : aspectMode === '4:3'
+          ? 'aspect-[4/3] max-h-full max-w-full object-fill'
+          : 'h-full w-full object-contain'
+
+  const subtitleClassName =
+    subtitleSize === 'sm'
+      ? 'kohaku-sub-sm'
+      : subtitleSize === 'lg'
+        ? 'kohaku-sub-lg'
+        : 'kohaku-sub-md'
+
+  const openDrawerTo = (tab: PlayerDrawerTab) => {
+    if (drawerOpen && drawerTab === tab) {
+      setDrawerOpen(false)
+    } else {
+      setDrawerTab(tab)
+      setDrawerOpen(true)
+    }
+    bumpHudActivity()
+  }
+
   return (
-    <div className="flex w-full flex-col gap-5 pb-8">
-      {/* 顶部标题与操作栏 */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="truncate text-xl font-bold text-[var(--text-primary)]">
-            {mediaTarget
-              ? `${mediaTarget.title}${mediaTarget.episodeTitle ? ` · ${mediaTarget.episodeTitle}` : ''}`
-              : '播放器'}
-          </h1>
-        </div>
+    <div
+      ref={containerRef}
+      onMouseMove={bumpHudActivity}
+      className="relative flex h-full w-full flex-col overflow-hidden bg-black text-white select-none"
+    >
+      {/* 外挂字幕样式 */}
+      <style>{`
+        .kohaku-sub-sm::cue { font-size: 16px; background: rgba(0,0,0,0.62); color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,0.9); }
+        .kohaku-sub-md::cue { font-size: 21px; background: rgba(0,0,0,0.62); color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,0.9); }
+        .kohaku-sub-lg::cue { font-size: 27px; background: rgba(0,0,0,0.62); color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,0.9); }
+      `}</style>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setShowQuickOpen((v) => !v)
-              setShowDanmakuPanel(false)
-              setShowDanmakuSettings(false)
-            }}
-            className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs transition cursor-pointer ${
-              showQuickOpen
-                ? 'border-[var(--accent-color)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                : 'border-[var(--glass-border)] bg-[var(--glass-surface-strong)] text-[var(--text-primary)] hover:border-[var(--accent-color)]'
+      {/* 隐藏的本地字幕选择器 */}
+      <input
+        ref={subtitleFileInputRef}
+        type="file"
+        accept=".srt,.ass,.ssa,.vtt"
+        onChange={(e) => void handleSubtitleFilePicked(e)}
+        className="hidden"
+      />
+
+      {/* 主舞台：左侧剧场视频区 + 右侧可折叠功能抽屉 */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* 左侧视频画布区域 */}
+        <div
+          className={`@container relative flex min-w-0 flex-1 items-center justify-center overflow-hidden bg-black ${
+            !effectiveHudVisible && isPlaying ? 'cursor-none' : ''
+          }`}
+        >
+          {/* 顶部浮动剧场顶栏（支持拖拽窗口） */}
+          <header
+            onMouseEnter={() => setIsHoveringHud(true)}
+            onMouseLeave={() => setIsHoveringHud(false)}
+            className={`app-drag absolute inset-x-0 top-0 z-30 flex h-14 items-center justify-between gap-3 bg-gradient-to-b from-black/85 via-black/45 to-transparent px-4 transition-opacity duration-300 ${
+              effectiveHudVisible
+                ? 'opacity-100 pointer-events-auto'
+                : 'opacity-0 pointer-events-none'
             }`}
           >
-            <Link2 className="h-3.5 w-3.5" />
-            打开流 / 本地视频
-          </button>
-
-          <button
-            type="button"
-            onClick={() => updateDanmakuSettings({ enabled: !danmakuSettings.enabled })}
-            className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs transition cursor-pointer ${
-              danmakuSettings.enabled
-                ? 'border-[var(--accent-color)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                : 'border-[var(--glass-border)] bg-[var(--glass-surface)] text-[var(--text-muted)]'
-            }`}
-          >
-            {danmakuSettings.enabled ? (
-              <MessageSquare className="h-3.5 w-3.5" />
-            ) : (
-              <MessageSquareOff className="h-3.5 w-3.5" />
-            )}
-            弹幕 {danmakuItems.length > 0 ? `(${danmakuItems.length})` : ''}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setShowDanmakuPanel((v) => !v)
-              setShowDanmakuSettings(false)
-              setShowQuickOpen(false)
-            }}
-            className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs transition cursor-pointer ${
-              showDanmakuPanel
-                ? 'border-[var(--accent-color)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                : 'border-[var(--glass-border)] bg-[var(--glass-surface)] text-[var(--text-primary)] hover:border-[var(--accent-color)]'
-            }`}
-          >
-            <Search className="h-3.5 w-3.5" />
-            匹配弹幕
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setShowDanmakuSettings((v) => !v)
-              setShowDanmakuPanel(false)
-              setShowQuickOpen(false)
-            }}
-            className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs transition cursor-pointer ${
-              showDanmakuSettings
-                ? 'border-[var(--accent-color)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                : 'border-[var(--glass-border)] bg-[var(--glass-surface)] text-[var(--text-primary)] hover:border-[var(--accent-color)]'
-            }`}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            弹幕设置
-          </button>
-
-          {mediaTarget && (
-            <>
-              <button
-                type="button"
-                onClick={() => void handleSwitchToMpv()}
-                className="flex items-center gap-1.5 rounded-lg bg-[var(--accent-color)] px-3.5 py-1.5 text-xs font-medium text-white shadow-sm transition hover:brightness-110 cursor-pointer"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-                切换至 MPV 播放
-              </button>
+            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
               <button
                 type="button"
                 onClick={() => void handleCloseVideo()}
-                className="flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-300 transition hover:bg-rose-500/20 cursor-pointer"
-                title="关闭当前视频并返回空白播放器"
+                title="停止播放并返回"
+                className="app-no-drag flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-white/10 px-2.5 text-xs font-medium text-white backdrop-blur-md transition hover:bg-white/20 cursor-pointer"
               >
-                <X className="h-3.5 w-3.5" />
-                关闭视频
+                <ArrowLeft className="h-4 w-4 shrink-0" />
+                <span>返回</span>
               </button>
-            </>
-          )}
-        </div>
-      </div>
 
-      {/* 外部 MPV 运行状态横幅 */}
-      {mpvStatus.running && (
-        <GlassCard className="flex flex-wrap items-center justify-between gap-3 border-[var(--accent-color)]/60 bg-[var(--accent-soft)] px-4 py-3">
-          <div className="flex items-center gap-3">
-            <Tv className="h-4 w-4 text-[var(--accent-color)]" />
-            <div className="text-xs">
-              <div className="font-medium text-[var(--text-primary)]">
-                外部 MPV 正在播放：{mpvStatus.title || '未知标题'}
-              </div>
-              <div className="mt-0.5 flex items-center gap-2 text-[var(--text-secondary)]">
-                <span>
-                  实时进度：{formatTime(mpvStatus.positionSec)} /{' '}
-                  {formatTime(mpvStatus.durationSec)}
-                </span>
-                {mpvStatus.autoSyncedToBgm && (
-                  <span className="inline-flex items-center gap-1 text-emerald-400">
-                    <CheckCircle2 className="h-3 w-3" /> 已同步 Bangumi
+              <button
+                type="button"
+                onClick={() => {
+                  void persistProgress(true)
+                  minimizePlayer()
+                }}
+                title="收起到侧边栏继续播放"
+                className="app-no-drag flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/15 bg-black/30 px-2.5 text-xs text-zinc-200 backdrop-blur-md transition hover:bg-white/15 hover:text-white cursor-pointer"
+              >
+                <Minimize2 className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden @[680px]:inline">收起小窗</span>
+              </button>
+
+              <div className="ml-1 flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+                <h1
+                  title={
+                    mediaTarget
+                      ? `${mediaTarget.title}${mediaTarget.episodeTitle ? ` · ${mediaTarget.episodeTitle}` : ''}`
+                      : '播放器'
+                  }
+                  className="app-no-drag min-w-0 truncate text-sm font-semibold text-white drop-shadow"
+                >
+                  {mediaTarget
+                    ? `${mediaTarget.title}${mediaTarget.episodeTitle ? ` · ${mediaTarget.episodeTitle}` : ''}`
+                    : '播放器'}
+                </h1>
+                {mediaTarget?.channelName && (
+                  <span
+                    title={mediaTarget.channelName}
+                    className="app-no-drag hidden max-w-[136px] shrink-0 truncate whitespace-nowrap rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] text-zinc-200 backdrop-blur-md @[820px]:inline-block"
+                  >
+                    {mediaTarget.channelName}
+                  </span>
+                )}
+                {markedWatched && (
+                  <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500/25 px-2 py-0.5 text-[11px] text-emerald-200 @[620px]:inline-flex">
+                    <CheckCircle2 className="h-3 w-3 shrink-0" /> 已看
                   </span>
                 )}
               </div>
             </div>
-          </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              void window.api.player.stopMpv().finally(() => {
-                setMpvStatus({ running: false, positionSec: 0, durationSec: 0 })
-              })
-            }}
-            className="flex items-center gap-1 rounded-lg border border-rose-400/40 bg-rose-500/15 px-3 py-1 text-xs text-rose-200 transition hover:bg-rose-500/25 cursor-pointer"
-          >
-            <Square className="h-3 w-3" /> 结束 MPV
-          </button>
-        </GlassCard>
-      )}
-
-      {/* 播放器主区域（位置与宽度保持固定，避免展开下方配置面板时跳动或缩放） */}
-      <GlassCard className="overflow-hidden p-0">
-            <div className="relative aspect-video w-full bg-black">
-              {mediaTarget ? (
-                <>
-                  <video
-                    key={playKey}
-                    ref={videoRef}
-                    controls
-                    playsInline
-                    onTimeUpdate={() => void persistProgress(false)}
-                    onPause={() => void persistProgress(true)}
-                    onEnded={() => void persistProgress(true)}
-                    className="h-full w-full bg-black"
-                  />
-                  <DanmakuCanvas
-                    videoRef={videoRef}
-                    items={danmakuItems}
-                    settings={danmakuSettings}
-                  />
-
-                  {!streamReady && !streamError && (
-                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/45">
-                      <div className="flex items-center gap-2 rounded-full bg-black/70 px-4 py-2 text-xs text-white">
-                        <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-color)]" />
-                        正在缓冲视频流...
-                      </div>
-                    </div>
-                  )}
-
-                  {streamError && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 p-6 text-center">
-                      <p className="max-w-md text-sm text-rose-300">{streamError}</p>
-                      <div className="flex flex-wrap items-center justify-center gap-2">
-                        {(mediaTarget.btCacheDir || btStatus.cacheDir) && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void window.api.shell.openPath(
-                                (mediaTarget.btCacheDir || btStatus.cacheDir)!
-                              )
-                            }
-                            className="flex items-center gap-1.5 rounded-lg bg-[var(--accent-color)] px-4 py-2 text-xs font-medium text-white"
-                          >
-                            <FolderOpen className="h-3.5 w-3.5" /> 打开缓存目录
-                          </button>
-                        )}
-                        {(mediaTarget.btMagnetUrl || btStatus.magnetUrl) && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void navigator.clipboard.writeText(
-                                (mediaTarget.btMagnetUrl || btStatus.magnetUrl)!
-                              )
-                              pushToast('已复制磁力链接', 'success')
-                            }}
-                            className="flex items-center gap-1.5 rounded-lg border border-[var(--glass-border)] bg-white/10 px-4 py-2 text-xs font-medium text-white"
-                          >
-                            <Copy className="h-3.5 w-3.5" /> 复制磁力链接
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => void handleSwitchToMpv()}
-                          className="flex items-center gap-1.5 rounded-lg border border-[var(--glass-border)] bg-white/5 px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-white/10"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" /> 外部 MPV 打开
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
-                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-color)]">
-                    <Play className="h-7 w-7" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-medium text-[var(--text-primary)]">
-                      当前未加载播放流
-                    </p>
-                    <p className="mt-1 text-xs text-[var(--text-muted)]">
-                      请从「追番」页面选择番剧与集数，或直接打开在线流 URL / 本地视频
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => useAppStore.getState().setActivePage('anime')}
-                      className="rounded-lg bg-[var(--accent-color)] px-4 py-2 text-xs font-medium text-white hover:brightness-110"
-                    >
-                      前往追番页选集
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowQuickOpen(true)}
-                      className="rounded-lg border border-[var(--glass-border)] bg-[var(--glass-surface)] px-4 py-2 text-xs text-[var(--text-primary)] hover:border-[var(--accent-color)]"
-                    >
-                      输入视频流 URL
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handlePickLocalVideo()}
-                      className="rounded-lg border border-[var(--glass-border)] bg-[var(--glass-surface)] px-4 py-2 text-xs text-[var(--text-primary)] hover:border-[var(--accent-color)]"
-                    >
-                      本地视频
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* 底部快捷倍速与状态条 */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--glass-border)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
-              <div className="flex items-center gap-2">
-                <span>倍速：</span>
-                {[0.75, 1, 1.25, 1.5, 2].map((rate) => (
-                  <button
-                    key={rate}
-                    type="button"
-                    onClick={() => setPlaybackRate(rate)}
-                    className={`rounded px-2 py-0.5 transition ${
-                      playbackRate === rate
-                        ? 'bg-[var(--accent-color)] text-white'
-                        : 'hover:bg-white/10'
-                    }`}
-                  >
-                    {rate}x
-                  </button>
-                ))}
-              </div>
-
-            <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
-              {mediaTarget?.bangumiSubjectId && mediaTarget?.episodeId ? (
-                <span>已关联 Bangumi · 播放达阈值自动同步已看</span>
-              ) : (
-                <span>未关联 Bangumi 集数</span>
-              )}
-            </div>
-          </div>
-      </GlassCard>
-
-      {/* 内置 BT 缓冲进度条 */}
-      {btStatus.active && (
-        <GlassCard className="space-y-2 border-emerald-400/40 bg-emerald-500/10 px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <Magnet className="h-4 w-4 shrink-0 text-emerald-300" />
-              <div className="min-w-0 text-xs">
-                <div className="truncate font-medium text-[var(--text-primary)]">
-                  {btStatus.fileName || '正在获取种子元数据...'}
-                </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-secondary)]">
-                  <span>
-                    状态：
-                    {btStatus.state === 'fetching_metadata'
-                      ? '解析元数据'
-                      : btStatus.state === 'ready'
-                        ? '已完整缓存'
-                        : btStatus.state === 'streaming'
-                          ? '播放中'
-                          : '缓冲中'}
-                  </span>
-                  <span className="text-emerald-300">
-                    ↓ {formatSpeed(btStatus.downloadSpeedBytesPerSec)}
-                  </span>
-                  <span>节点 {btStatus.peers} Peers</span>
-                  <span>
-                    已缓冲 {formatSize(btStatus.downloadedBytes)} /{' '}
-                    {formatSize(btStatus.fileSize)} ({Math.round(btStatus.progress * 100)}%)
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {btStatus.files.filter((f) => f.isVideo).length > 1 && (
-                <select
-                  value={btStatus.fileIndex}
-                  onChange={(e) => void handleSelectBtFile(Number(e.target.value))}
-                  className="max-w-[200px] rounded-lg border border-[var(--glass-border)] bg-black/40 px-2 py-1 text-[11px] text-[var(--text-primary)] outline-none"
-                >
-                  {btStatus.files
-                    .filter((f) => f.isVideo)
-                    .map((f) => (
-                      <option key={f.index} value={f.index} className="bg-zinc-900">
-                        {f.name}
-                      </option>
-                    ))}
-                </select>
-              )}
-
-              {btStatus.magnetUrl && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(btStatus.magnetUrl!)
-                    pushToast('已复制磁力链接', 'success')
-                  }}
-                  className="flex items-center gap-1 rounded-lg border border-[var(--glass-border)] bg-white/5 px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-white/10"
-                >
-                  <Copy className="h-3 w-3" /> 复制磁力
-                </button>
-              )}
-
-              {btStatus.cacheDir && (
-                <button
-                  type="button"
-                  onClick={() => void window.api.shell.openPath(btStatus.cacheDir!)}
-                  className="flex items-center gap-1 rounded-lg border border-[var(--glass-border)] bg-white/5 px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-white/10"
-                >
-                  <FolderOpen className="h-3 w-3" /> 缓存目录
-                </button>
-              )}
+            <div className="app-no-drag flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+              <span className="mr-1.5 hidden shrink-0 font-mono text-xs text-zinc-300/90 @[720px]:inline">
+                {clockText}
+              </span>
 
               <button
                 type="button"
-                onClick={() => void handleStopBtStream(true)}
-                className="flex items-center gap-1 rounded-lg border border-rose-400/40 bg-rose-500/15 px-2.5 py-1 text-[11px] text-rose-200 hover:bg-rose-500/25"
+                onClick={() => {
+                  setDrawerOpen((v) => !v)
+                  bumpHudActivity()
+                }}
+                title={drawerOpen ? '收起右侧功能栏' : '展开选集 / 换源 / 弹幕'}
+                className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium backdrop-blur-md transition cursor-pointer ${
+                  drawerOpen
+                    ? 'border-[var(--accent-color)] bg-[var(--accent-color)]/25 text-white'
+                    : 'border-white/15 bg-black/35 text-zinc-200 hover:bg-white/15 hover:text-white'
+                }`}
               >
-                <Trash2 className="h-3 w-3" /> 停止并清缓存
-              </button>
-            </div>
-          </div>
-
-          <div className="h-1 w-full overflow-hidden rounded-full bg-white/10">
-            <div
-              className="h-full bg-emerald-400 transition-all duration-500"
-              style={{ width: `${Math.min(100, Math.round(btStatus.progress * 100))}%` }}
-            />
-          </div>
-        </GlassCard>
-      )}
-
-      {/* 下方配置面板：快速打开流 / 本地文件 */}
-      {showQuickOpen && (
-        <GlassCard className="p-4">
-          <h2 className="mb-3 text-sm font-semibold text-[var(--text-primary)]">
-            打开在线流 / 本地视频
-          </h2>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <input
-              type="text"
-              value={customUrl}
-              onChange={(e) => setCustomUrl(e.target.value)}
-              placeholder="输入 .m3u8 / .mp4 视频流 URL 或 magnet:? 磁力链接"
-              className="rounded-lg border border-[var(--glass-border)] bg-black/25 px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-color)] md:col-span-2"
-            />
-            <input
-              type="text"
-              value={customTitle}
-              onChange={(e) => setCustomTitle(e.target.value)}
-              placeholder="标题（可选，用于自动匹配弹幕）"
-              className="rounded-lg border border-[var(--glass-border)] bg-black/25 px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-color)]"
-            />
-            <input
-              type="text"
-              value={customReferer}
-              onChange={(e) => setCustomReferer(e.target.value)}
-              placeholder="防盗链 Referer（可选，主进程自动注入）"
-              className="rounded-lg border border-[var(--glass-border)] bg-black/25 px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-color)] md:col-span-2"
-            />
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={btStartingCustom}
-                onClick={() => void handleOpenCustomUrl()}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-color)] px-3 py-2 text-xs font-medium text-white hover:brightness-110 disabled:opacity-50"
-              >
-                {btStartingCustom ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {drawerOpen ? (
+                  <PanelRightClose className="h-3.5 w-3.5 shrink-0" />
                 ) : (
-                  <Play className="h-3.5 w-3.5" />
-                )}{' '}
-                播放
+                  <PanelRightOpen className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span className="hidden @[600px]:inline">选集 / 换源</span>
               </button>
-              <button
-                type="button"
-                onClick={() => void handlePickLocalVideo()}
-                className="flex items-center gap-1.5 rounded-lg border border-[var(--glass-border)] bg-[var(--glass-surface)] px-3 py-2 text-xs text-[var(--text-primary)] hover:border-[var(--accent-color)]"
-                title="选择本地视频并在内置播放器播放"
-              >
-                <FolderOpen className="h-3.5 w-3.5" /> 本地视频
-              </button>
+
+              {!isFullscreen && (
+                <div className="ml-1 flex shrink-0 items-center gap-0.5">
+                  <button
+                    type="button"
+                    aria-label="最小化"
+                    onClick={() => void window.api.window.minimize()}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-zinc-300 transition hover:bg-white/15 hover:text-white cursor-pointer"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={isMaximized ? '还原窗口' : '最大化'}
+                    onClick={() => void window.api.window.toggleMaximize().then(setIsMaximized)}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-zinc-300 transition hover:bg-white/15 hover:text-white cursor-pointer"
+                  >
+                    {isMaximized ? (
+                      <Copy className="h-3.5 w-3.5" />
+                    ) : (
+                      <Square className="h-3 w-3" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="关闭窗口"
+                    onClick={() => void window.api.window.close()}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-zinc-300 transition hover:bg-red-500/85 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
             </div>
-          </div>
-        </GlassCard>
-      )}
+          </header>
 
-      {/* 下方配置面板：弹弹play 弹幕匹配 */}
-      {showDanmakuPanel && (
-        <GlassCard className="flex flex-col gap-3 p-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              弹弹play 弹幕匹配
-            </h2>
-            {selectedDanmakuEpId && (
-              <button
-                type="button"
-                onClick={() => void loadDanmakuForEpisode(selectedDanmakuEpId, true)}
-                className="flex items-center gap-1 text-xs text-[var(--accent-color)] hover:underline"
+          {/* 视频元素 + 弹幕层 */}
+          {mediaTarget ? (
+            <>
+              <video
+                key={playKey}
+                ref={videoRef}
+                playsInline
+                onClick={handleStageClick}
+                onPlay={() => {
+                  setIsPlaying(true)
+                  setIsBuffering(false)
+                }}
+                onPause={() => {
+                  setIsPlaying(false)
+                  void persistProgress(true)
+                }}
+                onWaiting={() => setIsBuffering(true)}
+                onPlaying={() => {
+                  setIsBuffering(false)
+                  setStreamReady(true)
+                }}
+                onCanPlay={() => setIsBuffering(false)}
+                onDurationChange={() => {
+                  const v = videoRef.current
+                  if (v && Number.isFinite(v.duration)) setDuration(v.duration)
+                }}
+                onTimeUpdate={() => {
+                  const v = videoRef.current
+                  if (!v) return
+                  if (!isSeeking) setCurrentTime(v.currentTime || 0)
+                  void persistProgress(false)
+                }}
+                onProgress={() => {
+                  const v = videoRef.current
+                  if (!v || v.buffered.length === 0) return
+                  setBufferedEnd(v.buffered.end(v.buffered.length - 1))
+                }}
+                onEnded={() => {
+                  setIsPlaying(false)
+                  void persistProgress(true)
+                  if (hasNextEpisode) {
+                    pushToast('本集已播完，自动为您切换下一集', 'info')
+                    void handleSelectPlaylistItem(activePlaylistIndex + 1)
+                  }
+                }}
+                className={`${videoClassName} ${subtitleClassName}`}
               >
-                <RefreshCw className="h-3 w-3" /> 刷新缓存
-              </button>
-            )}
-          </div>
+                {subtitleTrack && (
+                  <track
+                    key={subtitleTrack.url}
+                    kind="subtitles"
+                    src={subtitleTrack.url}
+                    label={subtitleTrack.label}
+                    default
+                  />
+                )}
+              </video>
 
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={danmakuSearchText}
-              onChange={(e) => setDanmakuSearchText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void searchDanmaku(danmakuSearchText)
-              }}
-              placeholder="输入番剧名检索弹弹play..."
-              className="flex-1 rounded-lg border border-[var(--glass-border)] bg-black/25 px-3 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-color)]"
-            />
-            <button
-              type="button"
-              onClick={() => void searchDanmaku(danmakuSearchText)}
-              disabled={danmakuLoading}
-              className="rounded-lg bg-[var(--accent-color)] px-4 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-            >
-              {danmakuLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : '搜索'}
-            </button>
-          </div>
+              <DanmakuCanvas
+                videoRef={videoRef}
+                items={danmakuItems}
+                settings={danmakuSettings}
+                liveDanmaku={liveDanmaku}
+              />
 
-          {selectedDanmakuEpId && (
-            <div className="rounded-lg bg-white/5 px-3 py-2 text-[11px] text-[var(--text-secondary)]">
-              当前弹幕池 #{selectedDanmakuEpId} · 共 {danmakuItems.length} 条
-              {danmakuFromCache ? '（来自本地缓存）' : ''}
+              {/* 长按 2x 快进提示徽标 */}
+              {holdSpeedActive && (
+                <div className="pointer-events-none absolute top-16 left-1/2 z-30 -translate-x-1/2">
+                  <div className="flex items-center gap-1.5 rounded-full bg-black/75 px-4 py-1.5 text-xs font-medium text-white shadow-lg ring-1 ring-white/15 backdrop-blur-md">
+                    <FastForward className="h-3.5 w-3.5 text-[var(--accent-color)]" />
+                    2.0x 倍速快进中
+                  </div>
+                </div>
+              )}
+
+              {/* 操作即时提示 OSD */}
+              {osdMessage && !holdSpeedActive && (
+                <div className="pointer-events-none absolute top-16 left-1/2 z-30 -translate-x-1/2">
+                  <div className="rounded-full bg-black/75 px-4 py-1.5 text-xs font-medium text-white shadow-lg ring-1 ring-white/15 backdrop-blur-md">
+                    {osdMessage}
+                  </div>
+                </div>
+              )}
+
+              {/* 暂停中央播放按钮 */}
+              {!isPlaying && streamReady && !isBuffering && !streamError && (
+                <button
+                  type="button"
+                  onClick={togglePlay}
+                  aria-label="继续播放"
+                  className="absolute z-20 flex h-16 w-16 items-center justify-center rounded-full bg-black/55 text-white shadow-2xl ring-1 ring-white/25 backdrop-blur-md transition hover:scale-105 hover:bg-[var(--accent-color)] cursor-pointer"
+                >
+                  <Play className="ml-1 h-7 w-7 fill-current" />
+                </button>
+              )}
+
+              {/* 缓冲加载浮标 */}
+              {(!streamReady || isBuffering) && !streamError && (
+                <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/25">
+                  <div className="flex max-w-[calc(100%-2rem)] items-center gap-2.5 rounded-full bg-black/75 px-4 py-2 text-xs text-white shadow-xl ring-1 ring-white/15 backdrop-blur-md">
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent-color)]" />
+                    <span className="truncate">
+                      {btStatus.active
+                        ? `正在缓冲 · ${formatSpeed(btStatus.downloadSpeedBytesPerSec)} · ${btStatus.peers} 人连接`
+                        : '正在缓冲视频画面...'}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* 友好错误提示遮罩 */}
+              {streamError && (
+                <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 bg-black/85 p-8 text-center backdrop-blur-sm">
+                  <p className="max-w-md text-sm leading-relaxed text-rose-200">
+                    {streamError}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerTab('sources')
+                        setDrawerOpen(true)
+                      }}
+                      className="flex items-center gap-1.5 rounded-xl bg-[var(--accent-color)] px-4 py-2 text-xs font-medium text-[var(--accent-fg)] transition hover:brightness-110 cursor-pointer"
+                    >
+                      <Layers className="h-3.5 w-3.5" /> 一键换源
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSwitchToMpv()}
+                      className="flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-4 py-2 text-xs font-medium text-white transition hover:bg-white/20 cursor-pointer"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" /> 用外部播放器打开
+                    </button>
+                    {(mediaTarget.btCacheDir || btStatus.cacheDir) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void window.api.shell.openPath(
+                            (mediaTarget.btCacheDir || btStatus.cacheDir)!
+                          )
+                        }
+                        className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs text-zinc-200 transition hover:bg-white/15 cursor-pointer"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" /> 打开缓存目录
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openInPlayer({ ...mediaTarget })}
+                      className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs text-zinc-200 transition hover:bg-white/15 cursor-pointer"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> 重新加载
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="flex flex-col items-center justify-center gap-4 p-8 text-center">
+              <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white/10 text-[var(--accent-color)]">
+                <Play className="h-8 w-8" />
+              </div>
+              <div>
+                <p className="text-sm font-medium text-white">当前未加载视频</p>
+                <p className="mt-1 text-xs text-zinc-400">
+                  从追番页挑选想看的番剧，或直接打开本地视频文件
+                </p>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={closePlayer}
+                  className="rounded-xl bg-[var(--accent-color)] px-4 py-2 text-xs font-medium text-[var(--accent-fg)] hover:brightness-110 cursor-pointer"
+                >
+                  返回追番
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handlePickLocalVideo()}
+                  className="rounded-xl border border-white/15 bg-white/10 px-4 py-2 text-xs text-white hover:bg-white/20 cursor-pointer"
+                >
+                  打开本地视频
+                </button>
+              </div>
             </div>
           )}
 
-          <div className="max-h-72 overflow-y-auto pr-1">
-            {danmakuMatches.length === 0 ? (
-              <p className="py-5 text-center text-xs text-[var(--text-muted)]">
-                输入番剧中文/日文名并搜索，点击对应集数即可挂载弹幕
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {danmakuMatches.map((m) => (
+          {/* 底部浮动剧场控制栏 */}
+          {mediaTarget && (
+            <div
+              onMouseEnter={() => setIsHoveringHud(true)}
+              onMouseLeave={() => setIsHoveringHud(false)}
+              className={`absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/90 via-black/60 to-transparent px-4 pt-8 pb-3.5 transition-opacity duration-300 ${
+                effectiveHudVisible
+                  ? 'opacity-100 pointer-events-auto'
+                  : 'opacity-0 pointer-events-none'
+              }`}
+            >
+              {/* 自定义进度条（缓冲条 + 悬停时间预览） */}
+              <div
+                ref={progressBarRef}
+                onPointerDown={handleProgressPointerDown}
+                onPointerMove={handleProgressPointerMove}
+                onPointerUp={handleProgressPointerUp}
+                onPointerLeave={() => {
+                  if (!isSeeking) setHoverTimeSec(null)
+                }}
+                className="group relative mb-3 flex h-4 cursor-pointer items-center"
+              >
+                {hoverTimeSec !== null && duration > 0 && (
+                  <div
+                    className="pointer-events-none absolute -top-7 -translate-x-1/2 rounded-md bg-black/85 px-2 py-0.5 font-mono text-[11px] text-white shadow ring-1 ring-white/15"
+                    style={{
+                      left: `${Math.max(4, Math.min(96, hoverPercent))}%`
+                    }}
+                  >
+                    {formatTime(hoverTimeSec)}
+                  </div>
+                )}
+
+                <div className="relative h-1 w-full rounded-full bg-white/20 transition-all group-hover:h-1.5">
+                  <div
+                    className="absolute inset-y-0 left-0 rounded-full bg-white/35"
+                    style={{ width: `${bufferedPercent}%` }}
+                  />
+                  <div
+                    className="absolute inset-y-0 left-0 rounded-full bg-[var(--accent-color)]"
+                    style={{ width: `${playedPercent}%` }}
+                  />
+                  <div
+                    className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-md ring-2 ring-[var(--accent-color)] transition-transform group-hover:scale-110"
+                    style={{ left: `${playedPercent}%` }}
+                  />
+                </div>
+              </div>
+
+              {/* 底部主控制行 */}
+              <div className="flex items-center justify-between gap-2">
+                {/* 左侧：播放控制、切集、跳过片头、音量、时间 */}
+                <div className="flex shrink-0 items-center gap-1 whitespace-nowrap @[640px]:gap-1.5">
                   <button
-                    key={m.episodeId}
                     type="button"
-                    onClick={() => void loadDanmakuForEpisode(m.episodeId)}
-                    className={`w-full rounded-lg border px-3 py-2 text-left text-xs transition ${
-                      selectedDanmakuEpId === m.episodeId
-                        ? 'border-[var(--accent-color)] bg-[var(--accent-soft)]'
-                        : 'border-[var(--glass-border)] bg-black/15 hover:border-[var(--accent-color)]/60'
+                    onClick={togglePlay}
+                    title={isPlaying ? '暂停（空格）' : '播放（空格）'}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white transition hover:bg-white/15 cursor-pointer"
+                  >
+                    {isPlaying ? (
+                      <Pause className="h-4 w-4 fill-current" />
+                    ) : (
+                      <Play className="h-4 w-4 fill-current" />
+                    )}
+                  </button>
+
+                  {playlist.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={!hasPrevEpisode || switchingPlaylistIndex !== null}
+                        onClick={() => void handleSelectPlaylistItem(activePlaylistIndex - 1)}
+                        title="上一集 (P)"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-200 transition hover:bg-white/15 disabled:opacity-35 cursor-pointer"
+                      >
+                        <SkipBack className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!hasNextEpisode || switchingPlaylistIndex !== null}
+                        onClick={() => void handleSelectPlaylistItem(activePlaylistIndex + 1)}
+                        title="下一集 (N)"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-200 transition hover:bg-white/15 disabled:opacity-35 cursor-pointer"
+                      >
+                        <SkipForward className="h-4 w-4" />
+                      </button>
+                    </>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleSkipOp}
+                    title="跳过片头 +85 秒 (S)"
+                    className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/15 bg-white/[0.08] px-2 text-[11px] font-medium text-zinc-100 transition hover:bg-white/20 cursor-pointer"
+                  >
+                    <FastForward className="h-3 w-3 shrink-0" />
+                    <span>+85s</span>
+                  </button>
+
+                  {/* 音量控制 */}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setMuted((v) => !v)}
+                      title={muted ? '取消静音 (M)' : '静音 (M)'}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-200 transition hover:bg-white/15 cursor-pointer"
+                    >
+                      {muted || volume === 0 ? (
+                        <VolumeX className="h-4 w-4 text-zinc-400" />
+                      ) : (
+                        <Volume2 className="h-4 w-4" />
+                      )}
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={muted ? 0 : volume}
+                      onChange={(e) => {
+                        const v = Number(e.target.value)
+                        setVolume(v)
+                        setMuted(v === 0)
+                      }}
+                      className="hidden h-1 w-16 accent-[var(--accent-color)] @[620px]:block cursor-pointer"
+                    />
+                  </div>
+
+                  {/* 时间显示 */}
+                  <span className="ml-1 shrink-0 whitespace-nowrap font-mono text-xs text-zinc-200">
+                    {formatTime(displayTime)}
+                    <span className="mx-1 text-zinc-500">/</span>
+                    <span className="text-zinc-400">{formatTime(duration)}</span>
+                  </span>
+                </div>
+
+                {/* 中间：内联弹幕开关与发弹幕输入框 */}
+                <div className="hidden min-w-0 max-w-[340px] flex-1 items-center gap-1.5 @[880px]:flex">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateDanmakuSettings({ enabled: !danmakuSettings.enabled })
+                      showOsd(danmakuSettings.enabled ? '弹幕已关闭' : '弹幕已开启')
+                    }}
+                    title="开关弹幕 (D)"
+                    className={`flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs transition cursor-pointer ${
+                      danmakuSettings.enabled
+                        ? 'bg-[var(--accent-color)]/25 text-white ring-1 ring-[var(--accent-color)]/60'
+                        : 'bg-white/10 text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    <div className="truncate font-medium text-[var(--text-primary)]">
-                      {m.animeTitle}
-                    </div>
-                    <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
-                      {m.episodeTitle}
-                    </div>
+                    {danmakuSettings.enabled ? (
+                      <MessageSquare className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <MessageSquareOff className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    {danmakuItems.length > 0 && (
+                      <span className="text-[11px]">{danmakuItems.length}</span>
+                    )}
                   </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </GlassCard>
-      )}
 
-      {/* 下方配置面板：弹幕显示与屏蔽词设置 */}
-      {showDanmakuSettings && (
-        <GlassCard className="flex flex-col gap-4 p-4">
-          <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-            Canvas 弹幕外观与屏蔽
-          </h2>
-
-          <div className="grid grid-cols-1 gap-5 text-xs md:grid-cols-2">
-            <div className="space-y-3">
-              <div>
-                <div className="mb-1 flex justify-between text-[var(--text-secondary)]">
-                  <span>不透明度</span>
-                  <span>{Math.round(danmakuSettings.opacity * 100)}%</span>
+                  <div className="flex min-w-0 flex-1 items-center overflow-hidden rounded-full border border-white/15 bg-white/10 pl-3 pr-1 backdrop-blur-md focus-within:border-[var(--accent-color)]">
+                    <input
+                      type="text"
+                      value={danmakuInput}
+                      onFocus={() => setIsDanmakuInputFocused(true)}
+                      onBlur={() => setIsDanmakuInputFocused(false)}
+                      onChange={(e) => setDanmakuInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          handleSendDanmaku()
+                        }
+                      }}
+                      placeholder="发一条友善的弹幕..."
+                      className="h-7 min-w-0 w-full bg-transparent text-xs text-white placeholder-zinc-400 outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSendDanmaku}
+                      title="发送弹幕"
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--accent-color)] text-[var(--accent-fg)] transition hover:brightness-110 cursor-pointer"
+                    >
+                      <Send className="h-3 w-3" />
+                    </button>
+                  </div>
                 </div>
-                <input
-                  type="range"
-                  min={0.2}
-                  max={1}
-                  step={0.05}
-                  value={danmakuSettings.opacity}
-                  onChange={(e) =>
-                    updateDanmakuSettings({ opacity: Number(e.target.value) })
-                  }
-                  className="w-full accent-[var(--accent-color)]"
-                />
-              </div>
 
-              <div>
-                <div className="mb-1 flex justify-between text-[var(--text-secondary)]">
-                  <span>字号大小</span>
-                  <span>{danmakuSettings.fontSize}px</span>
-                </div>
-                <input
-                  type="range"
-                  min={16}
-                  max={34}
-                  step={1}
-                  value={danmakuSettings.fontSize}
-                  onChange={(e) =>
-                    updateDanmakuSettings({ fontSize: Number(e.target.value) })
-                  }
-                  className="w-full accent-[var(--accent-color)]"
-                />
-              </div>
+                {/* 右侧：弹幕开关(窄屏)、倍速、字幕、画面比例、截图、画中画、选集、全屏 */}
+                <div className="relative flex shrink-0 items-center gap-1 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateDanmakuSettings({ enabled: !danmakuSettings.enabled })
+                      showOsd(danmakuSettings.enabled ? '弹幕已关闭' : '弹幕已开启')
+                    }}
+                    title="开关弹幕 (D)"
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition @[880px]:hidden cursor-pointer ${
+                      danmakuSettings.enabled
+                        ? 'bg-[var(--accent-color)]/25 text-white'
+                        : 'text-zinc-400 hover:bg-white/15 hover:text-zinc-200'
+                    }`}
+                  >
+                    {danmakuSettings.enabled ? (
+                      <MessageSquare className="h-4 w-4" />
+                    ) : (
+                      <MessageSquareOff className="h-4 w-4" />
+                    )}
+                  </button>
 
-              <div>
-                <div className="mb-1 flex justify-between text-[var(--text-secondary)]">
-                  <span>滚动速度</span>
-                  <span>{danmakuSettings.speed.toFixed(1)}x</span>
-                </div>
-                <input
-                  type="range"
-                  min={0.6}
-                  max={2.0}
-                  step={0.1}
-                  value={danmakuSettings.speed}
-                  onChange={(e) =>
-                    updateDanmakuSettings({ speed: Number(e.target.value) })
-                  }
-                  className="w-full accent-[var(--accent-color)]"
-                />
-              </div>
+                  {/* 倍速弹出菜单 */}
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActivePopover((p) => (p === 'speed' ? null : 'speed'))
+                      }
+                      className="flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg px-2 text-xs font-medium text-zinc-100 transition hover:bg-white/15 cursor-pointer"
+                    >
+                      {playbackRate === 1 ? '倍速' : `${playbackRate}x`}
+                    </button>
+                    {activePopover === 'speed' && (
+                      <div className="absolute right-0 bottom-11 z-40 w-24 rounded-xl border border-white/15 bg-[#151720]/95 p-1.5 shadow-2xl backdrop-blur-xl">
+                        {SPEED_OPTIONS.map((rate) => (
+                          <button
+                            key={rate}
+                            type="button"
+                            onClick={() => {
+                              setPlaybackRate(rate)
+                              setActivePopover(null)
+                              showOsd(`倍速 ${rate}x`)
+                            }}
+                            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition cursor-pointer ${
+                              playbackRate === rate
+                                ? 'bg-[var(--accent-color)] font-medium text-[var(--accent-fg)]'
+                                : 'text-zinc-200 hover:bg-white/10'
+                            }`}
+                          >
+                            <span>{rate}x</span>
+                            {playbackRate === rate && <Check className="h-3 w-3" />}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
 
-              <div>
-                <div className="mb-1 flex justify-between text-[var(--text-secondary)]">
-                  <span>显示区域</span>
-                  <span>{Math.round(danmakuSettings.areaRatio * 100)}%</span>
+                  {/* 外挂字幕弹出菜单 */}
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActivePopover((p) => (p === 'subtitle' ? null : 'subtitle'))
+                      }
+                      title="外挂字幕"
+                      className={`flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs transition cursor-pointer ${
+                        subtitleTrack && subtitleEnabled
+                          ? 'bg-[var(--accent-color)]/25 text-white'
+                          : 'text-zinc-200 hover:bg-white/15'
+                      }`}
+                    >
+                      <Subtitles className="h-4 w-4 shrink-0" />
+                      <span className="hidden @[1040px]:inline">字幕</span>
+                    </button>
+                    {activePopover === 'subtitle' && (
+                      <div className="absolute right-0 bottom-11 z-40 w-60 space-y-2.5 rounded-xl border border-white/15 bg-[#151720]/95 p-3 shadow-2xl backdrop-blur-xl">
+                        <div className="flex items-center justify-between text-xs font-medium text-white">
+                          <span>外挂字幕</span>
+                          {subtitleTrack && (
+                            <button
+                              type="button"
+                              onClick={() => setSubtitleEnabled((v) => !v)}
+                              className="text-[11px] text-[var(--accent-color)] hover:underline cursor-pointer"
+                            >
+                              {subtitleEnabled ? '隐藏字幕' : '显示字幕'}
+                            </button>
+                          )}
+                        </div>
+
+                        {subtitleTrack ? (
+                          <div className="flex items-center justify-between rounded-lg bg-white/[0.06] px-2.5 py-1.5 text-[11px] text-zinc-200">
+                            <span className="truncate">{subtitleTrack.label}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSubtitleTrack((prev) => {
+                                  if (prev?.url) URL.revokeObjectURL(prev.url)
+                                  return null
+                                })
+                              }}
+                              className="ml-2 shrink-0 text-zinc-400 hover:text-rose-300 cursor-pointer"
+                            >
+                              移除
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-zinc-400">
+                            支持导入本地 .srt / .ass / .vtt 字幕文件
+                          </p>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => subtitleFileInputRef.current?.click()}
+                          className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-color)] py-1.5 text-xs font-medium text-[var(--accent-fg)] hover:brightness-110 cursor-pointer"
+                        >
+                          <Upload className="h-3.5 w-3.5" /> 选择字幕文件
+                        </button>
+
+                        <div className="space-y-1 pt-1">
+                          <div className="text-[11px] text-zinc-400">字幕字号</div>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {(
+                              [
+                                ['sm', '小'],
+                                ['md', '中'],
+                                ['lg', '大']
+                              ] as const
+                            ).map(([sz, label]) => (
+                              <button
+                                key={sz}
+                                type="button"
+                                onClick={() => setSubtitleSize(sz)}
+                                className={`rounded-lg py-1 text-xs transition cursor-pointer ${
+                                  subtitleSize === sz
+                                    ? 'bg-white/20 font-medium text-white'
+                                    : 'bg-white/[0.05] text-zinc-400 hover:text-white'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 画面比例 */}
+                  <button
+                    type="button"
+                    onClick={handleCycleAspect}
+                    title={`画面比例：${ASPECT_LABELS[aspectMode]}`}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-200 transition hover:bg-white/15 cursor-pointer"
+                  >
+                    <Ratio className="h-4 w-4" />
+                  </button>
+
+                  {/* 截图 */}
+                  <button
+                    type="button"
+                    onClick={handleScreenshot}
+                    title="截取当前画面"
+                    className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-200 transition hover:bg-white/15 @[640px]:flex cursor-pointer"
+                  >
+                    <Camera className="h-4 w-4" />
+                  </button>
+
+                  {/* 画中画 */}
+                  <button
+                    type="button"
+                    onClick={() => void togglePiP()}
+                    title="画中画"
+                    className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-200 transition hover:bg-white/15 @[640px]:flex cursor-pointer"
+                  >
+                    <PictureInPicture2 className="h-4 w-4" />
+                  </button>
+
+                  {/* 快捷打开选集抽屉 */}
+                  <button
+                    type="button"
+                    onClick={() => openDrawerTo('episodes')}
+                    title="选集"
+                    className={`hidden h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs transition @[760px]:flex cursor-pointer ${
+                      drawerOpen && drawerTab === 'episodes'
+                        ? 'bg-[var(--accent-color)]/25 text-white'
+                        : 'text-zinc-200 hover:bg-white/15'
+                    }`}
+                  >
+                    <ListVideo className="h-4 w-4 shrink-0" />
+                    <span>选集</span>
+                  </button>
+
+                  {/* 全屏 */}
+                  <button
+                    type="button"
+                    onClick={() => void toggleFullscreen()}
+                    title={isFullscreen ? '退出全屏 (F)' : '全屏 (F)'}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-200 transition hover:bg-white/15 cursor-pointer"
+                  >
+                    {isFullscreen ? (
+                      <Minimize className="h-4 w-4" />
+                    ) : (
+                      <Maximize className="h-4 w-4" />
+                    )}
+                  </button>
                 </div>
-                <input
-                  type="range"
-                  min={0.25}
-                  max={1}
-                  step={0.05}
-                  value={danmakuSettings.areaRatio}
-                  onChange={(e) =>
-                    updateDanmakuSettings({ areaRatio: Number(e.target.value) })
-                  }
-                  className="w-full accent-[var(--accent-color)]"
-                />
               </div>
             </div>
+          )}
+        </div>
 
-            <div className="flex flex-col">
-              <label className="mb-1 block text-[var(--text-secondary)]">
-                关键词 / 正则屏蔽（每行一条，正则请使用 /pattern/）
-              </label>
-              <textarea
-                rows={6}
-                value={danmakuSettings.blockRulesText}
-                onChange={(e) =>
-                  updateDanmakuSettings({ blockRulesText: e.target.value })
-                }
-                placeholder={'剧透\n/刷屏+/'}
-                className="flex-1 rounded-lg border border-[var(--glass-border)] bg-black/25 p-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-color)]"
-              />
-            </div>
-          </div>
-        </GlassCard>
-      )}
+        {/* 右侧仿 Animeko 可折叠剧场抽屉 */}
+        <PlayerSideDrawer
+          open={drawerOpen}
+          activeTab={drawerTab}
+          onTabChange={setDrawerTab}
+          onClose={() => setDrawerOpen(false)}
+          mediaTarget={mediaTarget}
+          switchingPlaylistIndex={switchingPlaylistIndex}
+          onSelectPlaylistItem={(idx) => void handleSelectPlaylistItem(idx)}
+          onSelectBtFile={(idx) => void handleSelectBtFile(idx)}
+          onSwitchBtSource={handleSwitchBtSource}
+          onCacheBtResources={handleCacheBtResources}
+          switchingSourceId={switchingSourceId}
+          onPickLocalVideo={handlePickLocalVideo}
+          onOpenCustomUrl={handleOpenCustomUrl}
+          danmakuConfig={danmakuConfig}
+          danmakuSettings={danmakuSettings}
+          onUpdateDanmakuSettings={updateDanmakuSettings}
+          onOpenDanmakuSettings={() => void handleOpenDanmakuSettings()}
+          danmakuCount={danmakuItems.length}
+          danmakuFromCache={danmakuFromCache}
+          danmakuLoading={danmakuLoading}
+          danmakuSearchText={danmakuSearchText}
+          onDanmakuSearchTextChange={setDanmakuSearchText}
+          danmakuMatches={danmakuMatches}
+          selectedDanmakuEpId={selectedDanmakuEpId}
+          onSearchDanmaku={(q) => void searchDanmaku(q)}
+          onSelectDanmakuEpisode={(epId, force) =>
+            void loadDanmakuForEpisode(epId, force)
+          }
+          btStatus={btStatus}
+          mpvStatus={mpvStatus}
+          markedWatched={markedWatched}
+          onSwitchToMpv={handleSwitchToMpv}
+          onStopMpv={async () => {
+            await window.api.player.stopMpv().finally(() => {
+              setMpvStatus({ running: false, positionSec: 0, durationSec: 0 })
+            })
+          }}
+          onStopBtStream={handleStopBtStream}
+          onCopyText={(text, label) => {
+            void navigator.clipboard.writeText(text)
+            pushToast(label, 'success')
+          }}
+          onOpenFolder={(path) => void window.api.shell.openPath(path)}
+        />
+      </div>
     </div>
   )
 }

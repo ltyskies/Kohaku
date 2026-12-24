@@ -1,8 +1,17 @@
 import { createHash } from 'crypto'
 import { app } from 'electron'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeFileSync
+} from 'fs'
 import { join } from 'path'
 import type {
+  DanmakuCacheStats,
   DanmakuFetchResult,
   DanmakuItem,
   DanmakuMode,
@@ -11,7 +20,7 @@ import type {
 import { getSecretPlaintext, getSettingsBundle } from '@main/services/settings'
 import { buildKohakuUserAgent, fetchJson } from './http'
 
-const DANDAN_BASE = 'https://api.dandanplay.net'
+const DEFAULT_DANDAN_BASE = 'https://api.dandanplay.net'
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000
 
 interface DandanSearchEpisodesResponse {
@@ -42,6 +51,67 @@ function getCacheDir(): string {
     mkdirSync(dir, { recursive: true })
   }
   return dir
+}
+
+function resolveDandanBaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim()
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
+    return DEFAULT_DANDAN_BASE
+  }
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return DEFAULT_DANDAN_BASE
+    }
+    const normalized = trimmed.replace(/\/+$/, '').replace(/\/api\/v2$/i, '')
+    return normalized || DEFAULT_DANDAN_BASE
+  } catch {
+    return DEFAULT_DANDAN_BASE
+  }
+}
+
+export function getDanmakuCacheStats(): DanmakuCacheStats {
+  const cacheRoot = getCacheDir()
+  let totalBytes = 0
+  let entryCount = 0
+  try {
+    const entries = readdirSync(cacheRoot, { withFileTypes: true })
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.json')) continue
+      try {
+        const st = statSync(join(cacheRoot, entry.name))
+        totalBytes += st.size
+        entryCount += 1
+      } catch {
+        // 忽略单个无法读取的缓存文件
+      }
+    }
+  } catch {
+    // 忽略目录读取异常
+  }
+  return { cacheRoot, totalBytes, entryCount }
+}
+
+export function clearDanmakuCache(): { cleared: boolean; freedBytes: number } {
+  const cacheRoot = getCacheDir()
+  let freedBytes = 0
+  try {
+    const entries = readdirSync(cacheRoot, { withFileTypes: true })
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.json')) continue
+      const fullPath = join(cacheRoot, entry.name)
+      try {
+        const st = statSync(fullPath)
+        unlinkSync(fullPath)
+        freedBytes += st.size
+      } catch {
+        // 忽略单个删除失败
+      }
+    }
+  } catch {
+    // 忽略目录读取异常
+  }
+  return { cleared: true, freedBytes }
 }
 
 function buildDandanHeaders(apiPath: string): Record<string, string> {
@@ -84,6 +154,8 @@ export async function searchDandanplayEpisodes(
   const anime = animeName.trim()
   if (!anime) return []
 
+  const { danmaku } = getSettingsBundle()
+  const baseUrl = resolveDandanBaseUrl(danmaku.customApiBaseUrl)
   const apiPath = '/api/v2/search/episodes'
   const params = new URLSearchParams({ anime })
   if (episodeName?.trim()) {
@@ -91,7 +163,7 @@ export async function searchDandanplayEpisodes(
   }
 
   const res = await fetchJson<DandanSearchEpisodesResponse>(
-    `${DANDAN_BASE}${apiPath}?${params.toString()}`,
+    `${baseUrl}${apiPath}?${params.toString()}`,
     {
       method: 'GET',
       headers: buildDandanHeaders(apiPath),
@@ -118,7 +190,20 @@ export async function getDandanplayComments(
   episodeId: number,
   forceRefresh = false
 ): Promise<DanmakuFetchResult> {
-  const cacheFile = join(getCacheDir(), `${episodeId}.json`)
+  const { danmaku } = getSettingsBundle()
+  const baseUrl = resolveDandanBaseUrl(danmaku.customApiBaseUrl)
+  const withRelated = danmaku.includeRelatedSources ? 'true' : 'false'
+  const chConvert =
+    danmaku.chineseConvert === 'none'
+      ? '0'
+      : danmaku.chineseConvert === 'traditional'
+        ? '2'
+        : '1'
+  const configSig = createHash('sha1')
+    .update(`${baseUrl}|${withRelated}|${chConvert}`)
+    .digest('hex')
+    .slice(0, 8)
+  const cacheFile = join(getCacheDir(), `${episodeId}-${configSig}.json`)
 
   if (!forceRefresh && existsSync(cacheFile)) {
     try {
@@ -141,7 +226,7 @@ export async function getDandanplayComments(
 
   const apiPath = `/api/v2/comment/${episodeId}`
   const res = await fetchJson<DandanCommentsResponse>(
-    `${DANDAN_BASE}${apiPath}?withRelated=true&chConvert=1`,
+    `${baseUrl}${apiPath}?withRelated=${withRelated}&chConvert=${chConvert}`,
     {
       method: 'GET',
       headers: buildDandanHeaders(apiPath),

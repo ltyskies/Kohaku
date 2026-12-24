@@ -7,6 +7,7 @@ import { dirname, extname, join, normalize, resolve } from 'path'
 import { pathToFileURL } from 'url'
 import { getDb } from '@main/db/client'
 import { appSettings } from '@main/db/schema'
+import { formatHttpStatusMessage } from '@shared/utils/error-message'
 import type {
   AddMediaSourceInput,
   MediaBrowseItem,
@@ -58,7 +59,7 @@ function saveMediaSecret(sourceId: string, plain: string): void {
   const trimmed = plain.trim()
   if (!trimmed) return
   if (!safeStorage.isEncryptionAvailable()) {
-    throw new Error('当前系统安全加密存储不可用，无法保存媒体源凭证')
+    throw new Error('当前系统加密服务不可用，暂时无法保存账号密码')
   }
   const map = readSettingJson<Record<string, string>>(MEDIA_SECRETS_KEY, {})
   map[sourceId] = safeStorage.encryptString(trimmed).toString('base64')
@@ -102,7 +103,7 @@ export function addMediaSource(input: AddMediaSourceInput): MediaSourceConfig {
     }
   } else {
     if (!/^https?:\/\//i.test(endpoint)) {
-      throw new Error('WebDAV / Jellyfin 地址必须以 http:// 或 https:// 开头')
+      throw new Error('服务器地址需要以 http:// 或 https:// 开头')
     }
   }
 
@@ -319,7 +320,13 @@ async function browseWebDavSource(
   })
 
   if (!resp.ok && resp.status !== 207) {
-    throw new Error(`WebDAV 请求失败（HTTP ${resp.status}）`)
+    if (resp.status === 401 || resp.status === 403) {
+      throw new Error('网盘账号或密码不正确，无法连接')
+    }
+    if (resp.status === 404) {
+      throw new Error('网盘目录不存在，请检查填写的地址')
+    }
+    throw new Error(formatHttpStatusMessage(resp.status))
   }
 
   const xmlText = await resp.text()
@@ -437,7 +444,7 @@ async function browseJellyfinSource(
   const baseUrl = source.endpoint.replace(/\/+$/, '')
   const apiKey = getMediaSecret(source.id)
   if (!apiKey) {
-    throw new Error('Jellyfin 媒体源缺少 API Key / Access Token')
+    throw new Error('请填写 Jellyfin 访问密钥')
   }
 
   const headers: Record<string, string> = {
@@ -450,7 +457,7 @@ async function browseJellyfinSource(
   if (!userId) {
     const usersResp = await apiSession.fetch(`${baseUrl}/Users`, { headers })
     if (!usersResp.ok) {
-      throw new Error(`无法获取 Jellyfin 用户列表（HTTP ${usersResp.status}），请在配置中填写 UserId`)
+      throw new Error('无法读取 Jellyfin 账号信息，请检查访问密钥或在配置中填写用户编号')
     }
     const users = (await usersResp.json()) as JellyfinUser[]
     if (!Array.isArray(users) || users.length === 0) {
@@ -465,7 +472,10 @@ async function browseJellyfinSource(
 
   const resp = await apiSession.fetch(endpoint, { headers })
   if (!resp.ok) {
-    throw new Error(`Jellyfin 目录请求失败（HTTP ${resp.status}）`)
+    if (resp.status === 401 || resp.status === 403) {
+      throw new Error('Jellyfin 访问密钥无效或已过期，请重新填写')
+    }
+    throw new Error(formatHttpStatusMessage(resp.status))
   }
 
   const payload = (await resp.json()) as { Items?: JellyfinItem[] }

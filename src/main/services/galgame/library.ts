@@ -219,7 +219,7 @@ export function createGame(input: GameCreateInput): GameRecord {
   const title = input.title.trim()
   const exePath = input.exePath.trim()
   if (!title) throw new Error('游戏标题不能为空')
-  if (!exePath) throw new Error('游戏可执行文件路径不能为空')
+  if (!exePath) throw new Error('请先选择游戏主程序')
 
   const db = getDb()
   const now = Date.now()
@@ -384,7 +384,7 @@ export async function applyGameMetadata(input: ApplyMetadataInput): Promise<Game
   db.update(games).set(updateValues).where(eq(games.id, input.gameId)).run()
 
   const updated = getGameById(input.gameId)
-  if (!updated) throw new Error('应用元数据失败')
+  if (!updated) throw new Error('保存作品资料失败')
   return updated
 }
 

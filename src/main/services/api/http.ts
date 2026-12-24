@@ -1,5 +1,6 @@
 import { app, session } from 'electron'
 import { getSettingsBundle } from '@main/services/settings'
+import { formatHttpStatusMessage, formatUserError } from '@shared/utils/error-message'
 
 const API_PARTITION = 'kohaku-api'
 let lastProxySignature = ''
@@ -57,18 +58,15 @@ export async function fetchText(
     })
 
     if (!res.ok) {
-      const snippet = await res.text().catch(() => '')
-      throw new Error(
-        `HTTP ${res.status} ${res.statusText}${snippet ? `: ${snippet.slice(0, 120)}` : ''}`
-      )
+      throw new Error(formatHttpStatusMessage(res.status))
     }
 
     return await res.text()
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error(`请求超时 (${Math.round(timeoutMs / 1000)}s)`)
+      throw new Error('连接超时，请检查网络连接或代理设置')
     }
-    throw err
+    throw new Error(formatUserError(err, '网络请求失败，请检查网络连接或代理设置'))
   } finally {
     clearTimeout(timer)
   }
@@ -92,16 +90,13 @@ export async function fetchNoContent(
     })
 
     if (!res.ok) {
-      const snippet = await res.text().catch(() => '')
-      throw new Error(
-        `HTTP ${res.status} ${res.statusText}${snippet ? `: ${snippet.slice(0, 120)}` : ''}`
-      )
+      throw new Error(formatHttpStatusMessage(res.status))
     }
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error(`请求超时 (${Math.round(timeoutMs / 1000)}s)`)
+      throw new Error('连接超时，请检查网络连接或代理设置')
     }
-    throw err
+    throw new Error(formatUserError(err, '网络请求失败，请检查网络连接或代理设置'))
   } finally {
     clearTimeout(timer)
   }
@@ -125,16 +120,15 @@ export async function fetchJson<T>(
     })
 
     if (!res.ok) {
-      const snippet = await res.text().catch(() => '')
-      throw new Error(`HTTP ${res.status} ${res.statusText}${snippet ? `: ${snippet.slice(0, 120)}` : ''}`)
+      throw new Error(formatHttpStatusMessage(res.status))
     }
 
     return (await res.json()) as T
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error(`请求超时 (${Math.round(timeoutMs / 1000)}s)`)
+      throw new Error('连接超时，请检查网络连接或代理设置')
     }
-    throw err
+    throw new Error(formatUserError(err, '网络请求失败，请检查网络连接或代理设置'))
   } finally {
     clearTimeout(timer)
   }
@@ -157,7 +151,7 @@ export async function fetchBuffer(
     })
 
     if (!res.ok) {
-      throw new Error(`下载资源失败: HTTP ${res.status}`)
+      throw new Error(formatHttpStatusMessage(res.status))
     }
 
     const arrayBuffer = await res.arrayBuffer()
@@ -167,9 +161,9 @@ export async function fetchBuffer(
     }
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error(`下载资源超时 (${Math.round(timeoutMs / 1000)}s)`)
+      throw new Error('下载超时，请检查网络连接或代理设置')
     }
-    throw err
+    throw new Error(formatUserError(err, '下载资源失败，请检查网络连接或代理设置'))
   } finally {
     clearTimeout(timer)
   }

@@ -8,10 +8,17 @@ export const PLAY_STATUS_LABELS: Record<GamePlayStatus, string> = {
 }
 
 export const PLAY_STATUS_BADGE_CLASS: Record<GamePlayStatus, string> = {
-  unplayed: 'bg-white/10 text-[var(--text-secondary)]',
-  playing: 'bg-[var(--accent-soft)] text-[var(--accent-color)]',
-  finished: 'bg-emerald-500/20 text-emerald-400',
-  shelved: 'bg-amber-500/20 text-amber-400'
+  unplayed: 'bg-[var(--surface-chip)] text-[var(--text-secondary)] border border-[var(--glass-border)]',
+  playing: 'accent-pill',
+  finished: 'ui-badge-success',
+  shelved: 'ui-badge-warning'
+}
+
+export const PLAY_STATUS_OVERLAY_CLASS: Record<GamePlayStatus, string> = {
+  unplayed: 'bg-black/65 text-white/90',
+  playing: 'bg-[var(--accent-color)] text-[var(--accent-fg)]',
+  finished: 'bg-emerald-600/90 text-white',
+  shelved: 'bg-amber-600/90 text-white'
 }
 
 export const METADATA_SOURCE_LABELS: Record<MetadataSource, string> = {

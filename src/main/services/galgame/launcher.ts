@@ -47,7 +47,7 @@ function parseCommandArgs(raw: string): string[] {
 async function ensureMagpieStarted(magpiePath: string): Promise<void> {
   const trimmed = magpiePath.trim()
   if (!trimmed || !existsSync(trimmed)) {
-    throw new Error('已启用 Magpie 联动，但未配置有效的 Magpie.exe 路径（请在全局设置中配置）')
+    throw new Error('未设置有效的 Magpie 程序路径，请在「设置 -> 工具与网络」中配置')
   }
 
   const running = await queryRunningProcessNames()
@@ -74,7 +74,7 @@ export async function launchGame(gameId: string): Promise<RunningGameState> {
   }
 
   if (!existsSync(game.exePath)) {
-    throw new Error(`找不到游戏可执行文件：${game.exePath}`)
+    throw new Error('找不到游戏主程序，可能已被移动或删除')
   }
 
   const { tools } = getSettingsBundle()
@@ -98,7 +98,7 @@ export async function launchGame(gameId: string): Promise<RunningGameState> {
     const lePath = tools.localeEmulatorPath.trim()
     if (!lePath || !existsSync(lePath)) {
       throw new Error(
-        '已选择 Locale Emulator 启动，但未配置有效的 LEProc.exe 路径（请在「设置 -> 工具与代理」中配置）'
+        '未设置有效的 Locale Emulator 路径，请在「设置 -> 工具与网络」中配置'
       )
     }
 

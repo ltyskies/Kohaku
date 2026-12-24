@@ -1,5 +1,15 @@
 import { dialog, ipcMain, type BrowserWindow } from 'electron'
 import { basename } from 'path'
+import {
+  cancelBtDownload,
+  clearFinishedBtDownloads,
+  enqueueBtDownloads,
+  getDefaultDownloadDir,
+  listBtDownloads,
+  removeBtDownload,
+  retryBtDownload,
+  setBtDownloadWindowGetter
+} from '@main/services/anime/bt-downloader'
 import { searchBtResources } from '@main/services/anime/bt-sources'
 import {
   clearBtCache,
@@ -14,7 +24,11 @@ import {
   clearActiveStreamHeaders,
   setActiveStreamHeaders
 } from '@main/services/anime/header-proxy'
-import { listWatchHistory, saveWatchProgress } from '@main/services/anime/history'
+import {
+  listWatchHistory,
+  listWatchSummaries,
+  saveWatchProgress
+} from '@main/services/anime/history'
 import { authorizePickedLocalMedia } from '@main/services/anime/media-sources'
 import {
   fetchSourceDetail,
@@ -42,6 +56,8 @@ import {
 } from '@main/services/api/bangumi'
 import { loginBangumiWithWindow } from '@main/services/api/bangumi-auth'
 import {
+  clearDanmakuCache,
+  getDanmakuCacheStats,
   getDandanplayComments,
   searchDandanplayEpisodes
 } from '@main/services/api/dandanplay'
@@ -57,6 +73,7 @@ import type {
   AnimeSourcePref,
   BgmCollectionType,
   BgmEpisodeStatus,
+  BtDownloadEnqueueItem,
   BtSearchInput,
   BtStreamStartInput,
   MpvLaunchInput,
@@ -67,6 +84,7 @@ import type {
 export function registerAnimeIpc(getMainWindow: () => BrowserWindow | null): void {
   bindMpvWindowGetter(getMainWindow)
   setBtStatusWindowGetter(getMainWindow)
+  setBtDownloadWindowGetter(getMainWindow)
 
   // Bangumi 账号登录与追番
   ipcMain.handle(IPC_CHANNELS.ANIME_BGM_LOGIN_WINDOW, () =>
@@ -167,6 +185,40 @@ export function registerAnimeIpc(getMainWindow: () => BrowserWindow | null): voi
 
   ipcMain.handle(IPC_CHANNELS.ANIME_BT_CLEAR_CACHE, () => clearBtCache())
 
+  // 内置 BT 批量下载任务管理
+  ipcMain.handle(
+    IPC_CHANNELS.ANIME_BT_DOWNLOAD_ENQUEUE,
+    (_event, items: BtDownloadEnqueueItem[]) => enqueueBtDownloads(items)
+  )
+
+  ipcMain.handle(IPC_CHANNELS.ANIME_BT_DOWNLOAD_LIST, () => listBtDownloads())
+
+  ipcMain.handle(
+    IPC_CHANNELS.ANIME_BT_DOWNLOAD_CANCEL,
+    (_event, taskId: string) => cancelBtDownload(taskId)
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.ANIME_BT_DOWNLOAD_RETRY,
+    (_event, taskId: string) => {
+      retryBtDownload(taskId)
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.ANIME_BT_DOWNLOAD_REMOVE,
+    (_event, taskId: string) => removeBtDownload(taskId)
+  )
+
+  ipcMain.handle(IPC_CHANNELS.ANIME_BT_DOWNLOAD_CLEAR_FINISHED, () => {
+    clearFinishedBtDownloads()
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.ANIME_BT_DOWNLOAD_DEFAULT_DIR,
+    (_event, subjectTitle?: string) => getDefaultDownloadDir(subjectTitle)
+  )
+
   ipcMain.handle(
     IPC_CHANNELS.ANIME_FETCH_SOURCE_DETAIL,
     (_event, sourceId: string, pageUrl: string) =>
@@ -219,10 +271,20 @@ export function registerAnimeIpc(getMainWindow: () => BrowserWindow | null): voi
       getDandanplayComments(episodeId, forceRefresh)
   )
 
+  ipcMain.handle(IPC_CHANNELS.PLAYER_DANMAKU_CACHE_STATS, () =>
+    getDanmakuCacheStats()
+  )
+
+  ipcMain.handle(IPC_CHANNELS.PLAYER_DANMAKU_CLEAR_CACHE, () =>
+    clearDanmakuCache()
+  )
+
   ipcMain.handle(
     IPC_CHANNELS.PLAYER_LIST_HISTORY,
     (_event, bangumiSubjectId?: number) => listWatchHistory(bangumiSubjectId)
   )
+
+  ipcMain.handle(IPC_CHANNELS.PLAYER_LIST_WATCH_SUMMARIES, () => listWatchSummaries())
 
   ipcMain.handle(
     IPC_CHANNELS.PLAYER_SAVE_PROGRESS,

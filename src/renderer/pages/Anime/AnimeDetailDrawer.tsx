@@ -1,25 +1,45 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  ArrowLeft,
+  Calendar,
   Check,
+  ChevronDown,
+  ChevronUp,
+  Download,
   ExternalLink,
+  Film,
+  FolderOpen,
   Loader2,
   Magnet,
   Play,
   Radio,
+  RefreshCw,
   Search,
   Star,
-  X
+  Tv
 } from 'lucide-react'
+import { GlassCard } from '@renderer/components/GlassCard'
 import { useAppStore } from '@renderer/stores/useAppStore'
+import { useDownloadStore } from '@renderer/stores/useDownloadStore'
 import { usePlayerStore } from '@renderer/stores/usePlayerStore'
+import {
+  mergeBtResourceItems,
+  pickBestBtResourceForEpisode
+} from '@shared/utils/bt-episode-matcher'
+import { formatUserError } from '@shared/utils/error-message'
 import type {
   AnimeSourceDetailResult,
   AnimeSourceEpisode,
   AnimeSourceSearchItem,
+  AnimeWatchHistoryRecord,
   BgmCollectionType,
-  BgmEpisode
+  BgmEpisode,
+  BtResourceItem,
+  BtSourceId,
+  PlayerPlaylistItem
 } from '@shared/types'
+import { BatchDownloadModal } from './BatchDownloadModal'
 import { BtSourcePanel } from './BtSourcePanel'
 
 interface AnimeDetailDrawerProps {
@@ -35,19 +55,103 @@ const COLLECTION_OPTIONS: Array<{ type: BgmCollectionType; label: string }> = [
   { type: 5, label: '抛弃' }
 ]
 
+const DEFAULT_BT_SOURCES: BtSourceId[] = ['mikan', 'dmhy', 'acgrip', 'nyaa']
+
+function formatDurationClock(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return '00:00'
+  const total = Math.floor(sec)
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+  }
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+function formatEpisodeLabel(ep: BgmEpisode): string {
+  return ep.type === 0 ? `第 ${ep.sort} 集` : `SP ${ep.sort}`
+}
+
+function isHistoryCompleted(
+  hist: AnimeWatchHistoryRecord | undefined,
+  threshold: number
+): boolean {
+  if (!hist || !Number.isFinite(hist.durationSec) || hist.durationSec <= 30) return false
+  if (!Number.isFinite(hist.positionSec) || hist.positionSec <= 0) return false
+  return (
+    hist.positionSec / hist.durationSec >= threshold ||
+    hist.durationSec - hist.positionSec <= 30
+  )
+}
+
+function isHistoryAtVeryEnd(hist: AnimeWatchHistoryRecord | undefined): boolean {
+  if (!hist || !Number.isFinite(hist.durationSec) || hist.durationSec <= 30) return false
+  return (
+    hist.durationSec - hist.positionSec <= 15 ||
+    hist.positionSec / hist.durationSec >= 0.96
+  )
+}
+
+function getResumeSecondsForEpisode(
+  hist: AnimeWatchHistoryRecord | undefined
+): number {
+  if (!hist || hist.positionSec <= 2) return 0
+  if (isHistoryAtVeryEnd(hist)) return 0
+  return hist.positionSec
+}
+
 export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps) {
   const queryClient = useQueryClient()
   const pushToast = useAppStore((s) => s.pushToast)
   const nsfwSafeMode = useAppStore((s) => s.general.nsfwSafeMode)
+  const watchedThreshold = useAppStore((s) =>
+    Math.min(0.99, Math.max(0.5, s.general.autoSyncBangumiThreshold || 0.85))
+  )
   const openInPlayer = usePlayerStore((s) => s.openInPlayer)
+  const downloadTasks = useDownloadStore((s) => s.tasks)
+  const openDownloadManager = useDownloadStore((s) => s.openManager)
 
-  const [selectedEp, setSelectedEp] = useState<BgmEpisode | null>(null)
+  const episodesSectionRef = useRef<HTMLDivElement | null>(null)
+  const sourceSectionRef = useRef<HTMLDivElement | null>(null)
+  const lastClickedEpIndexRef = useRef<number | null>(null)
+
+  const [epFilter, setEpFilter] = useState<'main' | 'all'>('main')
+  const [showAllEps, setShowAllEps] = useState(false)
+  const [expandSummary, setExpandSummary] = useState(false)
+
+  // 批量下载勾选模式
+  const [downloadSelectMode, setDownloadSelectMode] = useState(false)
+  const [selectedDownloadEpIds, setSelectedDownloadEpIds] = useState<Set<number>>(
+    () => new Set()
+  )
+  const [showBatchDownloadModal, setShowBatchDownloadModal] = useState(false)
+
+  // 片源区状态
   const [sourceTab, setSourceTab] = useState<'bt' | 'rules'>('bt')
+  const [btFilterEp, setBtFilterEp] = useState<BgmEpisode | null>(null)
+  const [btQueryText, setBtQueryText] = useState('')
+  const [btEnabledSources, setBtEnabledSources] = useState<BtSourceId[]>(DEFAULT_BT_SOURCES)
+  const [btItems, setBtItems] = useState<BtResourceItem[]>([])
+  const [btErrors, setBtErrors] = useState<string[]>([])
+  const [btSearching, setBtSearching] = useState(false)
+  const [btHasSearched, setBtHasSearched] = useState(false)
+  const btItemsRef = useRef<BtResourceItem[]>([])
+  btItemsRef.current = btItems
+  const btSearchPromiseRef = useRef<Promise<BtResourceItem[]> | null>(null)
+
+  // 正在启动播放状态
+  const [startingEpId, setStartingEpId] = useState<number | null>(null)
+  const [startingSourceTrigger, setStartingSourceTrigger] = useState<
+    'hero' | 'episode' | 'panel' | null
+  >(null)
+  const [startingBtItemId, setStartingBtItemId] = useState<string | null>(null)
+
+  // 自定义在线源状态
   const [sourceQuery, setSourceQuery] = useState('')
   const [searchingSources, setSearchingSources] = useState(false)
   const [sourceResults, setSourceResults] = useState<AnimeSourceSearchItem[]>([])
   const [sourceErrors, setSourceErrors] = useState<string[]>([])
-
   const [activeSourceItem, setActiveSourceItem] =
     useState<AnimeSourceSearchItem | null>(null)
   const [sourceDetail, setSourceDetail] =
@@ -56,7 +160,12 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
   const [activeChannelIdx, setActiveChannelIdx] = useState(0)
   const [resolvingUrl, setResolvingUrl] = useState<string | null>(null)
 
-  const { data: detail, isLoading } = useQuery({
+  const {
+    data: detail,
+    isLoading,
+    isFetching,
+    refetch
+  } = useQuery({
     queryKey: ['anime', 'bgm-detail', subjectId],
     queryFn: () => window.api.anime.getBgmSubjectDetail(subjectId)
   })
@@ -67,41 +176,601 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
   })
 
   const historyByEp = useMemo(() => {
-    const map = new Map<number, (typeof watchHistory)[number]>()
+    const map = new Map<number, AnimeWatchHistoryRecord>()
     for (const h of watchHistory) {
       map.set(h.episodeId, h)
     }
     return map
   }, [watchHistory])
 
-  useEffect(() => {
-    if (detail?.subject) {
-      setSourceQuery(detail.subject.nameCn || detail.subject.name)
-      const mainEps = detail.episodes.filter((e) => e.type === 0)
-      const nextUnwatched =
-        mainEps.find((e) => e.watchedStatus !== 2) ?? mainEps[0] ?? detail.episodes[0]
-      if (nextUnwatched) {
-        setSelectedEp(nextUnwatched)
+  const mainEpisodes = useMemo(
+    () => (detail?.episodes ?? []).filter((e) => e.type === 0),
+    [detail]
+  )
+  const hasSpecialEpisodes = useMemo(
+    () => (detail?.episodes ?? []).some((e) => e.type !== 0),
+    [detail]
+  )
+  const filteredEpisodes = useMemo(
+    () =>
+      epFilter === 'main' && mainEpisodes.length > 0
+        ? mainEpisodes
+        : (detail?.episodes ?? []),
+    [detail, epFilter, mainEpisodes]
+  )
+  const visibleEpisodes = useMemo(
+    () => (showAllEps ? filteredEpisodes : filteredEpisodes.slice(0, 48)),
+    [filteredEpisodes, showAllEps]
+  )
+  const totalVisibleCount = filteredEpisodes.length
+
+  // 本地观看统计与「继续观看 / 立即观看」目标计算
+  const localWatchStats = useMemo(() => {
+    const allEps = detail?.episodes ?? []
+    const epById = new Map(allEps.map((e) => [e.id, e]))
+
+    let watchedMainCount = 0
+    for (const ep of mainEpisodes) {
+      if (isHistoryCompleted(historyByEp.get(ep.id), watchedThreshold)) {
+        watchedMainCount += 1
       }
     }
-  }, [detail])
 
-  const handleToggleWatched = async (ep: BgmEpisode) => {
-    const nextStatus = ep.watchedStatus === 2 ? 0 : 2
-    try {
-      await window.api.anime.updateBgmEpisodeStatus(ep.id, nextStatus)
-      void queryClient.invalidateQueries({
-        queryKey: ['anime', 'bgm-detail', subjectId]
+    let latestRecord: AnimeWatchHistoryRecord | null = null
+    let latestEpisode: BgmEpisode | null = null
+    for (const rec of watchHistory) {
+      const matched =
+        epById.get(rec.episodeId) ??
+        (rec.episodeSort !== null
+          ? mainEpisodes.find((e) => e.sort === rec.episodeSort) ??
+            allEps.find((e) => e.sort === rec.episodeSort)
+          : undefined)
+      if (matched) {
+        latestRecord = rec
+        latestEpisode = matched
+        break
+      }
+    }
+
+    const fallbackFirstEp = mainEpisodes[0] ?? allEps[0] ?? null
+    let targetEpisode: BgmEpisode | null = fallbackFirstEp
+    let startPositionSec = 0
+    let heroLabel = fallbackFirstEp
+      ? `立即观看 ${formatEpisodeLabel(fallbackFirstEp)}`
+      : '立即观看'
+
+    if (latestEpisode && latestRecord) {
+      if (isHistoryAtVeryEnd(latestRecord)) {
+        const list = latestEpisode.type === 0 ? mainEpisodes : allEps
+        const idx = list.findIndex((e) => e.id === latestEpisode.id)
+        const nextEp = idx >= 0 ? list[idx + 1] : undefined
+        if (nextEp) {
+          targetEpisode = nextEp
+          startPositionSec = 0
+          heroLabel = `继续观看 ${formatEpisodeLabel(nextEp)}`
+        } else {
+          targetEpisode = latestEpisode
+          startPositionSec = 0
+          heroLabel = `重新观看 ${formatEpisodeLabel(latestEpisode)}`
+        }
+      } else {
+        targetEpisode = latestEpisode
+        startPositionSec = Math.max(0, latestRecord.positionSec)
+        heroLabel =
+          startPositionSec >= 5
+            ? `继续观看 ${formatEpisodeLabel(latestEpisode)} · ${formatDurationClock(startPositionSec)}`
+            : `继续观看 ${formatEpisodeLabel(latestEpisode)}`
+      }
+    }
+
+    return {
+      watchedMainCount,
+      latestRecord,
+      latestEpisode,
+      targetEpisode,
+      startPositionSec,
+      heroLabel,
+      preferredSubgroup: latestRecord?.lastChannel ?? null
+    }
+  }, [detail, mainEpisodes, watchHistory, historyByEp, watchedThreshold])
+
+  // 本番剧相关的后台批量下载任务
+  const subjectDownloads = useMemo(
+    () => downloadTasks.filter((t) => t.subjectId === subjectId),
+    [downloadTasks, subjectId]
+  )
+  const subjectActiveDownloads = useMemo(
+    () =>
+      subjectDownloads.filter(
+        (t) =>
+          t.state === 'queued' ||
+          t.state === 'fetching_metadata' ||
+          t.state === 'downloading'
+      ),
+    [subjectDownloads]
+  )
+  const subjectCompletedDownloads = useMemo(
+    () => subjectDownloads.filter((t) => t.state === 'completed'),
+    [subjectDownloads]
+  )
+
+  // 运行 BT 片源搜索（详情页与批量选源弹窗共享片源池）
+  const runBtSearch = useCallback(
+    (
+      kw: string,
+      sources: BtSourceId[],
+      altKw?: string,
+      episodeSort?: number | null
+    ): Promise<BtResourceItem[]> => {
+      const trimmed = kw.trim()
+      if (!trimmed || sources.length === 0) return Promise.resolve([])
+      setBtSearching(true)
+      setBtErrors([])
+
+      const promise = window.api.anime
+        .searchBtResources({
+          keyword: trimmed,
+          altKeyword: altKw && altKw !== trimmed ? altKw : undefined,
+          episodeSort: episodeSort ?? null,
+          sources
+        })
+        .then((res) => {
+          setBtItems(res.items)
+          setBtErrors(
+            res.errors.map(
+              (e) =>
+                `${e.sourceName}：${formatUserError(e.message, '暂时无法访问该片源')}`
+            )
+          )
+          setBtHasSearched(true)
+          return res.items
+        })
+        .catch((err) => {
+          pushToast(formatUserError(err, '搜索片源失败，请稍后重试'), 'error')
+          return [] as BtResourceItem[]
+        })
+        .finally(() => {
+          setBtSearching(false)
+          if (btSearchPromiseRef.current === promise) {
+            btSearchPromiseRef.current = null
+          }
+        })
+
+      btSearchPromiseRef.current = promise
+      return promise
+    },
+    [pushToast]
+  )
+
+  const handleMergeBtItems = useCallback((incoming: BtResourceItem[]) => {
+    if (incoming.length === 0) return
+    setBtItems((prev) => mergeBtResourceItems(prev, incoming))
+  }, [])
+
+  // 切换番剧时初始化关键词并自动搜索一次 BT 片源
+  useEffect(() => {
+    setDownloadSelectMode(false)
+    setSelectedDownloadEpIds(new Set())
+    setShowBatchDownloadModal(false)
+    setBtFilterEp(null)
+    setBtItems([])
+    setBtErrors([])
+    setBtHasSearched(false)
+    lastClickedEpIndexRef.current = null
+  }, [subjectId])
+
+  const detailSubjectId = detail?.subject.id
+  const detailNameCn = detail?.subject.nameCn
+  const detailName = detail?.subject.name
+
+  useEffect(() => {
+    if (!detailSubjectId) return
+    const defaultKw = (detailNameCn || detailName || '').trim()
+    setSourceQuery(defaultKw)
+    setBtQueryText(defaultKw)
+    if (defaultKw) {
+      void runBtSearch(defaultKw, DEFAULT_BT_SOURCES, detailName)
+    }
+  }, [detailSubjectId, detailNameCn, detailName, runBtSearch])
+
+  const handleToggleBtSource = (id: BtSourceId) => {
+    setBtEnabledSources((prev) => {
+      if (prev.includes(id)) {
+        return prev.length > 1 ? prev.filter((x) => x !== id) : prev
+      }
+      return [...prev, id]
+    })
+  }
+
+  // 用指定 BT 片源打开播放器播放目标集
+  const launchBtPlayback = useCallback(
+    async (
+      item: BtResourceItem,
+      targetEp: BgmEpisode | null,
+      explicitStartSec?: number
+    ) => {
+      if (!detail) return
+      const targetUrl = item.torrentUrl || item.magnetUrl
+      if (!targetUrl) {
+        pushToast('该条片源缺少可用的播放地址', 'error')
+        return
+      }
+
+      const targetEpSort = targetEp?.type === 0 ? targetEp.sort : item.episodeSort ?? null
+      const result = await window.api.anime.startBtStream({
+        magnetOrTorrentUrl: targetUrl,
+        title: item.title,
+        preferredEpisodeSort: targetEpSort
       })
-      void queryClient.invalidateQueries({ queryKey: ['anime', 'bgm-collections'] })
+
+      const savedHistory = targetEp ? historyByEp.get(targetEp.id) : undefined
+      const startPos =
+        typeof explicitStartSec === 'number'
+          ? explicitStartSec
+          : getResumeSecondsForEpisode(savedHistory)
+      const title = detail.subject.nameCn || detail.subject.name
+      const epTitle = targetEp
+        ? `${formatEpisodeLabel(targetEp)} ${targetEp.nameCn || ''}`.trim()
+        : item.episodeSort !== null
+          ? `第 ${item.episodeSort} 集`
+          : result.fileName
+
+      const videoFiles = result.files.filter((f) => f.isVideo)
+      const playlistSourceEps =
+        targetEp && targetEp.type !== 0
+          ? detail.episodes
+          : mainEpisodes.length > 0
+            ? mainEpisodes
+            : detail.episodes
+
+      let playlist: PlayerPlaylistItem[] = []
+      let activeIdx = -1
+
+      if (playlistSourceEps.length > 0) {
+        playlist = playlistSourceEps.map((ep) => {
+          const hist = historyByEp.get(ep.id)
+          const labelPrefix = formatEpisodeLabel(ep)
+          const nameTail = ep.nameCn || ep.name || ''
+          return {
+            id: `bgm-ep-${ep.id}`,
+            title,
+            episodeTitle: nameTail ? `${labelPrefix} ${nameTail}` : labelPrefix,
+            bangumiSubjectId: detail.subject.id,
+            episodeId: ep.id,
+            episodeSort: ep.sort,
+            sourceId: `bt:${item.sourceId}`,
+            channelName: item.subgroup ?? item.sourceName,
+            btAutoResolve: true,
+            watched: isHistoryCompleted(hist, watchedThreshold),
+            savedPositionSec: hist?.positionSec,
+            savedDurationSec: hist?.durationSec
+          }
+        })
+
+        const playingSort =
+          targetEp?.sort ??
+          item.episodeSort ??
+          videoFiles.find((f) => f.index === result.fileIndex)?.episodeGuess ??
+          null
+
+        activeIdx = targetEp
+          ? playlist.findIndex((p) => p.episodeId === targetEp.id)
+          : -1
+        if (activeIdx < 0 && playingSort !== null) {
+          activeIdx = playlist.findIndex((p) => p.episodeSort === playingSort)
+        }
+      } else if (videoFiles.length > 1) {
+        playlist = videoFiles.map((f) => ({
+          id: `bt-${result.sessionId}-${f.index}`,
+          title,
+          episodeTitle:
+            f.episodeGuess !== null ? `第 ${f.episodeGuess} 集 · ${f.name}` : f.name,
+          bangumiSubjectId: detail.subject.id,
+          episodeSort: f.episodeGuess ?? undefined,
+          sourceId: `bt:${item.sourceId}`,
+          channelName: item.subgroup ?? item.sourceName,
+          btFileIndex: f.index
+        }))
+        activeIdx = videoFiles.findIndex((f) => f.index === result.fileIndex)
+      }
+
+      openInPlayer({
+        title,
+        episodeTitle: epTitle,
+        url: result.streamUrl,
+        isHls: false,
+        bangumiSubjectId: detail.subject.id,
+        episodeId: targetEp?.id,
+        episodeSort: targetEp?.sort ?? item.episodeSort ?? undefined,
+        sourceId: `bt:${item.sourceId}`,
+        channelName: item.subgroup ?? item.sourceName,
+        startPositionSec: startPos,
+        btSessionId: result.sessionId,
+        btMagnetUrl: result.magnetUrl ?? item.magnetUrl,
+        btCacheDir: result.cacheDir,
+        btFileName: result.fileName,
+        subjectCoverUrl: detail.subject.coverUrl,
+        playlist: playlist.length > 0 ? playlist : undefined,
+        activePlaylistIndex: activeIdx >= 0 ? activeIdx : undefined,
+        btSourceContext: {
+          keyword: detail.subject.nameCn || detail.subject.name,
+          altKeyword:
+            detail.subject.name && detail.subject.name !== detail.subject.nameCn
+              ? detail.subject.name
+              : undefined,
+          subjectId: detail.subject.id,
+          preferredSubgroup: item.subgroup ?? null,
+          preferredResolution: item.resolution ?? null,
+          preferredSubtitleLang: item.subtitleLang ?? null,
+          preferredFormatHint: item.formatHint,
+          cachedItems: btItemsRef.current
+        }
+      })
+
       pushToast(
-        nextStatus === 2 ? `已标记第 ${ep.sort} 话看过` : `已取消第 ${ep.sort} 话看过状态`,
+        startPos >= 5
+          ? `正在续播：${epTitle} (${formatDurationClock(startPos)})`
+          : `正在播放：${epTitle}`,
         'success'
       )
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : '更新 Bangumi 进度失败', 'error')
-    }
-  }
+    },
+    [detail, historyByEp, mainEpisodes, openInPlayer, pushToast, watchedThreshold]
+  )
+
+  const activeChannel = sourceDetail?.channels[activeChannelIdx]
+
+  // 自定义在线源播放
+  const handlePlayRuleEpisode = useCallback(
+    async (
+      epItem: AnimeSourceEpisode,
+      useMpvDirectly: boolean,
+      overrideBgmEp?: BgmEpisode | null,
+      explicitStartSec?: number
+    ) => {
+      if (!activeSourceItem || !detail) return
+      setResolvingUrl(epItem.url)
+
+      try {
+        const stream = await window.api.anime.resolveStream(
+          activeSourceItem.sourceId,
+          epItem.url
+        )
+
+        const matchedBgmEp =
+          overrideBgmEp ??
+          (epItem.sortGuess !== null
+            ? detail.episodes.find((e) => e.sort === epItem.sortGuess && e.type === 0)
+            : undefined) ??
+          localWatchStats.targetEpisode
+
+        const savedHistory = matchedBgmEp ? historyByEp.get(matchedBgmEp.id) : undefined
+        const startPos =
+          typeof explicitStartSec === 'number'
+            ? explicitStartSec
+            : getResumeSecondsForEpisode(savedHistory)
+        const channel = sourceDetail?.channels[activeChannelIdx]
+        const channelName = channel?.name
+        const title = detail.subject.nameCn || detail.subject.name
+
+        if (useMpvDirectly) {
+          await window.api.player.launchMpv({
+            urlOrPath: stream.url,
+            title: `${title} - ${epItem.title}`,
+            startPositionSec: startPos,
+            headers: stream.headers,
+            bangumiSubjectId: subjectId,
+            episodeId: matchedBgmEp?.id,
+            episodeSort: matchedBgmEp?.sort ?? epItem.sortGuess ?? undefined,
+            sourceId: activeSourceItem.sourceId,
+            channelName
+          })
+          pushToast(`已用外部播放器打开：${epItem.title}`, 'success')
+        } else {
+          const playlist = (channel?.episodes ?? []).map((ep, idx) => {
+            const bgmEp =
+              ep.sortGuess !== null
+                ? detail.episodes.find((e) => e.sort === ep.sortGuess && e.type === 0)
+                : undefined
+            const epHist = bgmEp ? historyByEp.get(bgmEp.id) : undefined
+            return {
+              id: `${activeSourceItem.sourceId}-${idx}-${ep.url}`,
+              title,
+              episodeTitle: ep.title,
+              bangumiSubjectId: subjectId,
+              episodeId: bgmEp?.id,
+              episodeSort: bgmEp?.sort ?? ep.sortGuess ?? undefined,
+              sourceId: activeSourceItem.sourceId,
+              sourcePageUrl: ep.url,
+              channelName,
+              watched: isHistoryCompleted(epHist, watchedThreshold),
+              savedPositionSec: epHist?.positionSec,
+              savedDurationSec: epHist?.durationSec
+            }
+          })
+          const activeIdx = (channel?.episodes ?? []).findIndex(
+            (ep) => ep.url === epItem.url
+          )
+
+          openInPlayer({
+            title,
+            episodeTitle: epItem.title,
+            url: stream.url,
+            isHls: stream.isHls,
+            headers: stream.headers,
+            bangumiSubjectId: subjectId,
+            episodeId: matchedBgmEp?.id,
+            episodeSort: matchedBgmEp?.sort ?? epItem.sortGuess ?? undefined,
+            sourceId: activeSourceItem.sourceId,
+            channelName,
+            startPositionSec: startPos,
+            subjectCoverUrl: detail.subject.coverUrl,
+            playlist: playlist.length > 0 ? playlist : undefined,
+            activePlaylistIndex: activeIdx >= 0 ? activeIdx : undefined,
+            btSourceContext: {
+              keyword: detail.subject.nameCn || detail.subject.name,
+              altKeyword:
+                detail.subject.name && detail.subject.name !== detail.subject.nameCn
+                  ? detail.subject.name
+                  : undefined,
+              subjectId
+            }
+          })
+        }
+      } catch (err) {
+        pushToast(
+          formatUserError(err, '解析播放地址失败，请尝试切换其他线路'),
+          'error'
+        )
+      } finally {
+        setResolvingUrl(null)
+      }
+    },
+    [
+      activeSourceItem,
+      detail,
+      localWatchStats.targetEpisode,
+      historyByEp,
+      sourceDetail,
+      activeChannelIdx,
+      subjectId,
+      pushToast,
+      watchedThreshold,
+      openInPlayer
+    ]
+  )
+
+  // 点击顶部主按钮或下方任意集数：直接打开播放那一集
+  const handleDirectPlayEpisode = useCallback(
+    async (
+      ep: BgmEpisode | null,
+      trigger: 'hero' | 'episode',
+      explicitStartSec?: number
+    ) => {
+      if (!detail || startingEpId !== null || startingBtItemId !== null) return
+      if (!ep) {
+        sourceSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        return
+      }
+
+      // 若用户当前切到自定义在线源且已加载匹配集，直接播放该在线源
+      if (sourceTab === 'rules' && activeChannel && ep.type === 0) {
+        const matchedRuleEp = activeChannel.episodes.find(
+          (item) => item.sortGuess === ep.sort
+        )
+        if (matchedRuleEp) {
+          await handlePlayRuleEpisode(matchedRuleEp, false, ep, explicitStartSec)
+          return
+        }
+      }
+
+      setStartingEpId(ep.id)
+      setStartingSourceTrigger(trigger)
+
+      try {
+        // 如果初始片源搜索正在进行，等待它完成
+        let pool = btItemsRef.current
+        if (pool.length === 0 && btSearchPromiseRef.current) {
+          pool = await btSearchPromiseRef.current
+        }
+
+        const targetSort = ep.type === 0 ? ep.sort : null
+        const prefs = {
+          subgroup: localWatchStats.preferredSubgroup
+        }
+        let candidate = pickBestBtResourceForEpisode(pool, targetSort, prefs)
+
+        // 缓存里没命中目标集时自动在线补搜一次
+        if (!candidate && targetSort !== null) {
+          const baseKw = (
+            btQueryText.trim() ||
+            detail.subject.nameCn ||
+            detail.subject.name
+          ).trim()
+          if (baseKw) {
+            const epStr = targetSort < 10 ? `0${targetSort}` : String(targetSort)
+            const res = await window.api.anime.searchBtResources({
+              keyword: `${baseKw} ${epStr}`,
+              altKeyword:
+                detail.subject.name && detail.subject.name !== baseKw
+                  ? `${detail.subject.name} ${epStr}`
+                  : undefined,
+              episodeSort: targetSort,
+              sources: btEnabledSources
+            })
+            if (res.items.length > 0) {
+              const merged = mergeBtResourceItems(pool, res.items)
+              setBtItems(merged)
+              btItemsRef.current = merged
+              candidate = pickBestBtResourceForEpisode(merged, targetSort, prefs)
+            }
+          }
+        }
+
+        if (!candidate) {
+          setBtFilterEp(ep)
+          pushToast(
+            `暂未自动匹配到 ${formatEpisodeLabel(ep)} 的片源，请在下方片源列表手动搜索或挑选`,
+            'info'
+          )
+          sourceSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          return
+        }
+
+        await launchBtPlayback(candidate, ep, explicitStartSec)
+      } catch (err) {
+        pushToast(formatUserError(err, '开始播放失败，请尝试切换其他片源'), 'error')
+      } finally {
+        setStartingEpId(null)
+        setStartingSourceTrigger(null)
+      }
+    },
+    [
+      detail,
+      startingEpId,
+      startingBtItemId,
+      sourceTab,
+      activeChannel,
+      handlePlayRuleEpisode,
+      localWatchStats.preferredSubgroup,
+      btQueryText,
+      btEnabledSources,
+      pushToast,
+      launchBtPlayback
+    ]
+  )
+
+  // 从下方片源列表手动点击某条片源的「播放」
+  const handleManualPlayBtItem = useCallback(
+    async (item: BtResourceItem) => {
+      if (!detail || startingEpId !== null || startingBtItemId !== null) return
+      setStartingBtItemId(item.id)
+      setStartingSourceTrigger('panel')
+      try {
+        const matchedEp =
+          (item.episodeSort !== null
+            ? detail.episodes.find((e) => e.sort === item.episodeSort && e.type === 0) ??
+              detail.episodes.find((e) => e.sort === item.episodeSort)
+            : undefined) ??
+          btFilterEp ??
+          localWatchStats.targetEpisode
+        await launchBtPlayback(item, matchedEp ?? null)
+      } catch (err) {
+        pushToast(formatUserError(err, '开始播放失败，请尝试切换其他片源'), 'error')
+      } finally {
+        setStartingBtItemId(null)
+        setStartingSourceTrigger(null)
+      }
+    },
+    [
+      detail,
+      startingEpId,
+      startingBtItemId,
+      btFilterEp,
+      localWatchStats.targetEpisode,
+      launchBtPlayback,
+      pushToast
+    ]
+  )
 
   const handleChangeCollection = async (type: BgmCollectionType) => {
     try {
@@ -110,11 +779,78 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
         queryKey: ['anime', 'bgm-detail', subjectId]
       })
       void queryClient.invalidateQueries({ queryKey: ['anime', 'bgm-collections'] })
-      pushToast('已更新 Bangumi 收藏状态', 'success')
+      pushToast('已更新追番状态', 'success')
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '更新收藏状态失败', 'error')
+      pushToast(formatUserError(err, '更新追番状态失败，请稍后重试'), 'error')
     }
   }
+
+  // 批量下载按钮点击：切换勾选模式
+  const handleToggleDownloadSelectMode = () => {
+    setDownloadSelectMode((prev) => {
+      const next = !prev
+      if (!next) {
+        setSelectedDownloadEpIds(new Set())
+        lastClickedEpIndexRef.current = null
+      } else {
+        setTimeout(() => {
+          episodesSectionRef.current?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'nearest'
+          })
+        }, 50)
+      }
+      return next
+    })
+  }
+
+  const handleToggleDownloadEpisode = (
+    ep: BgmEpisode,
+    indexInVisible: number,
+    shiftKey: boolean
+  ) => {
+    setSelectedDownloadEpIds((prev) => {
+      const next = new Set(prev)
+      if (
+        shiftKey &&
+        lastClickedEpIndexRef.current !== null &&
+        lastClickedEpIndexRef.current >= 0 &&
+        lastClickedEpIndexRef.current < visibleEpisodes.length
+      ) {
+        const start = Math.min(lastClickedEpIndexRef.current, indexInVisible)
+        const end = Math.max(lastClickedEpIndexRef.current, indexInVisible)
+        const shouldSelect = !prev.has(ep.id)
+        for (let i = start; i <= end; i++) {
+          const item = visibleEpisodes[i]
+          if (!item) continue
+          if (shouldSelect) next.add(item.id)
+          else next.delete(item.id)
+        }
+      } else {
+        if (next.has(ep.id)) next.delete(ep.id)
+        else next.add(ep.id)
+      }
+      return next
+    })
+    lastClickedEpIndexRef.current = indexInVisible
+  }
+
+  const allFilteredSelected =
+    filteredEpisodes.length > 0 &&
+    filteredEpisodes.every((ep) => selectedDownloadEpIds.has(ep.id))
+
+  const handleToggleSelectAllDownload = () => {
+    if (allFilteredSelected) {
+      setSelectedDownloadEpIds(new Set())
+    } else {
+      setSelectedDownloadEpIds(new Set(filteredEpisodes.map((e) => e.id)))
+    }
+  }
+
+  const selectedDownloadEpisodes = useMemo(
+    () => (detail?.episodes ?? []).filter((e) => selectedDownloadEpIds.has(e.id)),
+    [detail, selectedDownloadEpIds]
+  )
 
   const handleSearchSources = async () => {
     const kw = sourceQuery.trim()
@@ -125,9 +861,17 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
     try {
       const res = await window.api.anime.searchSources(kw)
       setSourceResults(res.items)
-      setSourceErrors(res.errors.map((e) => `${e.sourceName}: ${e.message}`))
+      setSourceErrors(
+        res.errors.map(
+          (e) =>
+            `${e.sourceName}：${formatUserError(e.message, '暂时无法访问该片源')}`
+        )
+      )
+      if (res.items.length === 0 && res.errors.length === 0) {
+        pushToast('暂未在自定义在线源中搜到相关番剧', 'info')
+      }
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '检索播放源失败', 'error')
+      pushToast(formatUserError(err, '搜索在线源失败，请稍后重试'), 'error')
     } finally {
       setSearchingSources(false)
     }
@@ -144,68 +888,9 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
       )
       setSourceDetail(res)
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '解析分集列表失败', 'error')
+      pushToast(formatUserError(err, '读取线路与剧集失败，请稍后重试'), 'error')
     } finally {
       setLoadingDetail(false)
-    }
-  }
-
-  const handlePlayEpisode = async (
-    epItem: AnimeSourceEpisode,
-    useMpvDirectly: boolean
-  ) => {
-    if (!activeSourceItem || !detail) return
-    setResolvingUrl(epItem.url)
-
-    try {
-      const stream = await window.api.anime.resolveStream(
-        activeSourceItem.sourceId,
-        epItem.url
-      )
-
-      // 优先匹配对应的 Bangumi 集数，方便自动同步
-      const matchedBgmEp =
-        (epItem.sortGuess !== null
-          ? detail.episodes.find((e) => e.sort === epItem.sortGuess && e.type === 0)
-          : undefined) ?? selectedEp
-
-      const savedHistory = matchedBgmEp ? historyByEp.get(matchedBgmEp.id) : undefined
-      const channelName = sourceDetail?.channels[activeChannelIdx]?.name
-      const title = detail.subject.nameCn || detail.subject.name
-
-      if (useMpvDirectly) {
-        await window.api.player.launchMpv({
-          urlOrPath: stream.url,
-          title: `${title} - ${epItem.title}`,
-          startPositionSec: savedHistory?.positionSec ?? 0,
-          headers: stream.headers,
-          bangumiSubjectId: subjectId,
-          episodeId: matchedBgmEp?.id,
-          episodeSort: matchedBgmEp?.sort ?? epItem.sortGuess ?? undefined,
-          sourceId: activeSourceItem.sourceId,
-          channelName
-        })
-        pushToast(`已嗅探流并交由外部 MPV 播放：${epItem.title}`, 'success')
-      } else {
-        openInPlayer({
-          title,
-          episodeTitle: epItem.title,
-          url: stream.url,
-          isHls: stream.isHls,
-          headers: stream.headers,
-          bangumiSubjectId: subjectId,
-          episodeId: matchedBgmEp?.id,
-          episodeSort: matchedBgmEp?.sort ?? epItem.sortGuess ?? undefined,
-          sourceId: activeSourceItem.sourceId,
-          channelName,
-          startPositionSec: savedHistory?.positionSec ?? 0
-        })
-        onClose()
-      }
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : '视频流嗅探失败', 'error')
-    } finally {
-      setResolvingUrl(null)
     }
   }
 
@@ -214,350 +899,787 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
     setResolvingUrl(null)
   }
 
-  const activeChannel = sourceDetail?.channels[activeChannelIdx]
+  const blurred = Boolean(nsfwSafeMode && detail?.subject.isNsfw)
+  const totalEpDisplay =
+    detail?.subject.totalEpisodes || mainEpisodes.length || detail?.episodes.length || 0
+  const primaryTitle = detail?.subject.nameCn || detail?.subject.name || '番剧详情'
+  const summaryText = detail?.subject.summary?.trim() ?? ''
+  const isAnyPlaybackStarting = startingEpId !== null || startingBtItemId !== null
+
+  // Hero 统计文案（完全基于本地统计）
+  const localStatBadgeText = useMemo(() => {
+    const totalLabel = totalEpDisplay || '?'
+    const { watchedMainCount, latestEpisode } = localWatchStats
+    if (latestEpisode) {
+      const latestCompleted = isHistoryCompleted(
+        historyByEp.get(latestEpisode.id),
+        watchedThreshold
+      )
+      if (!latestCompleted) {
+        if (watchedMainCount > 0) {
+          return `本地已看 ${watchedMainCount} / ${totalLabel} 集 · 看到${formatEpisodeLabel(latestEpisode)}`
+        }
+        return `看到${formatEpisodeLabel(latestEpisode)} · 共 ${totalLabel} 集`
+      }
+    }
+    return `本地已看 ${watchedMainCount} / ${totalLabel} 集`
+  }, [totalEpDisplay, localWatchStats, historyByEp, watchedThreshold])
 
   return (
-    <div className="fixed inset-y-0 right-0 left-[var(--sidebar-width,228px)] z-50 flex bg-black/55 backdrop-blur-md transition-[left] duration-200">
-      <div className="kohaku-glass flex h-full w-full flex-col shadow-2xl">
-        {/* 顶栏 */}
-        <div className="flex items-center justify-between border-b border-[var(--glass-border)] px-6 py-4">
-          <h2 className="truncate text-base font-semibold text-[var(--text-primary)]">
-            {detail?.subject.nameCn || detail?.subject.name || '番剧详情'}
-          </h2>
+    <div className="flex w-full flex-col gap-6 pb-10">
+      {/* 顶部返回导航条 */}
+      <div className="flex items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={onClose}
+          className="ui-btn-secondary flex cursor-pointer items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-medium"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          返回追番列表
+        </button>
+
+        <div className="flex items-center gap-2">
+          {subjectDownloads.length > 0 && (
+            <button
+              type="button"
+              onClick={openDownloadManager}
+              className="ui-btn-secondary flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium"
+            >
+              <Download
+                className={`h-3.5 w-3.5 ${
+                  subjectActiveDownloads.length > 0
+                    ? 'text-[var(--accent-color)]'
+                    : 'text-[var(--success-text)]'
+                }`}
+              />
+              {subjectActiveDownloads.length > 0
+                ? `下载中 (${subjectActiveDownloads.length})`
+                : `已下载 (${subjectCompletedDownloads.length})`}
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-white/10 hover:text-[var(--text-primary)]"
+            onClick={() => void refetch()}
+            disabled={isFetching}
+            className="ui-btn-secondary flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-2 text-xs disabled:opacity-50"
+            title="刷新番剧信息与进度"
           >
-            <X className="h-4 w-4" />
+            <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} />
+            刷新
           </button>
         </div>
+      </div>
 
-        <div className="flex-1 space-y-6 overflow-y-auto p-6">
-          {isLoading || !detail ? (
-            <div className="flex items-center justify-center py-16 text-sm text-[var(--text-muted)]">
-              <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--accent-color)]" />
-              正在加载 Bangumi 番剧信息与分集列表...
-            </div>
-          ) : (
-            <>
-              {/* 番剧头部信息 */}
-              <div className="flex flex-col gap-5 sm:flex-row">
-                <div className="h-48 w-36 shrink-0 overflow-hidden rounded-xl border border-[var(--glass-border)] bg-black/30">
+      {isLoading || !detail ? (
+        <GlassCard
+          padding="lg"
+          className="flex items-center justify-center py-24 text-sm text-[var(--text-muted)]"
+        >
+          <Loader2 className="mr-2.5 h-5 w-5 animate-spin text-[var(--accent-color)]" />
+          正在加载番剧信息与选集列表...
+        </GlassCard>
+      ) : (
+        <>
+          {/* 沉浸式氛围 Hero 横幅 */}
+          <GlassCard padding="none" className="relative overflow-hidden">
+            {/* 柔和背景氛围图 */}
+            {detail.subject.coverUrl && (
+              <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                <img
+                  src={detail.subject.coverUrl}
+                  alt=""
+                  aria-hidden="true"
+                  className="h-full w-full scale-110 object-cover opacity-25 blur-2xl"
+                />
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    background:
+                      'linear-gradient(115deg, var(--hero-fade) 18%, var(--hero-fade) 60%, transparent 130%)'
+                  }}
+                />
+              </div>
+            )}
+
+            <div className="relative z-10 flex flex-col gap-7 p-6 sm:p-8 md:flex-row md:items-start">
+              {/* 左侧海报 */}
+              <div className="mx-auto w-44 shrink-0 overflow-hidden rounded-2xl border border-[var(--glass-border-strong)] bg-[var(--surface-subtle)] shadow-xl sm:w-48 md:mx-0">
+                <div className="aspect-[3/4] w-full">
                   {detail.subject.coverUrl ? (
                     <img
                       src={detail.subject.coverUrl}
-                      alt={detail.subject.nameCn}
+                      alt={primaryTitle}
                       className={`h-full w-full object-cover ${
-                        nsfwSafeMode && detail.subject.isNsfw ? 'scale-110 blur-xl' : ''
+                        blurred ? 'scale-110 blur-xl' : ''
                       }`}
                     />
-                  ) : null}
+                  ) : (
+                    <div className="flex h-full items-center justify-center text-[var(--text-muted)]">
+                      <Tv className="h-10 w-10 opacity-40" />
+                    </div>
+                  )}
                 </div>
+              </div>
 
-                <div className="min-w-0 flex-1 space-y-2.5">
-                  <div>
-                    <h3 className="text-lg font-bold text-[var(--text-primary)]">
-                      {detail.subject.nameCn}
-                    </h3>
-                    {detail.subject.name !== detail.subject.nameCn && (
-                      <p className="text-xs text-[var(--text-muted)]">
-                        {detail.subject.name}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--text-secondary)]">
-                    {detail.subject.score !== null && (
-                      <span className="inline-flex items-center gap-1 text-amber-400">
-                        <Star className="h-3.5 w-3.5 fill-amber-400" />
-                        {detail.subject.score.toFixed(1)}
-                      </span>
-                    )}
-                    {detail.subject.date && <span>放送：{detail.subject.date}</span>}
-                    <span>共 {detail.subject.totalEpisodes || detail.episodes.length} 话</span>
-                  </div>
-
-                  {/* 收藏状态切换 */}
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    {COLLECTION_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.type}
-                        type="button"
-                        onClick={() => void handleChangeCollection(opt.type)}
-                        className={`rounded-lg px-2.5 py-1 text-xs transition ${
-                          detail.collectionType === opt.type
-                            ? 'bg-[var(--accent-color)] font-medium text-white'
-                            : 'border border-[var(--glass-border)] bg-black/20 text-[var(--text-secondary)] hover:border-[var(--accent-color)]'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {detail.subject.summary && (
-                    <p className="line-clamp-3 text-xs leading-relaxed text-[var(--text-secondary)]">
-                      {detail.subject.summary}
+              {/* 右侧作品元数据与操作区 */}
+              <div className="flex min-w-0 flex-1 flex-col gap-4">
+                <div>
+                  <h1 className="text-2xl leading-snug font-bold text-[var(--text-primary)]">
+                    {primaryTitle}
+                  </h1>
+                  {detail.subject.name && detail.subject.name !== primaryTitle && (
+                    <p className="mt-1 text-sm text-[var(--text-muted)]">
+                      {detail.subject.name}
                     </p>
                   )}
                 </div>
-              </div>
 
-              {/* Bangumi 分集格子 */}
-              <div>
-                <div className="mb-2.5 flex items-center justify-between">
-                  <h4 className="text-xs font-semibold tracking-wider text-[var(--text-muted)] uppercase">
-                    Bangumi 分集进度（点击勾选已看 / 选中当前集）
-                  </h4>
-                  {selectedEp && (
-                    <span className="text-xs text-[var(--accent-color)]">
-                      当前选中：第 {selectedEp.sort} 话 {selectedEp.nameCn}
+                {/* 评分 / 放送日 / 本地集数统计 */}
+                <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                  {detail.subject.score !== null && (
+                    <span className="ui-badge-warning inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold">
+                      <Star className="h-3.5 w-3.5 fill-current" />
+                      {detail.subject.score.toFixed(1)}
                     </span>
                   )}
-                </div>
-
-                <div className="grid grid-cols-4 gap-2 sm:grid-cols-6 md:grid-cols-8">
-                  {detail.episodes.slice(0, 64).map((ep) => {
-                    const watched = ep.watchedStatus === 2
-                    const hist = historyByEp.get(ep.id)
-                    const progressPct =
-                      hist && hist.durationSec > 0
-                        ? Math.min(100, Math.round((hist.positionSec / hist.durationSec) * 100))
-                        : 0
-                    const isSelected = selectedEp?.id === ep.id
-
-                    return (
-                      <div
-                        key={ep.id}
-                        className={`group relative overflow-hidden rounded-lg border text-xs transition ${
-                          isSelected
-                            ? 'border-[var(--accent-color)] ring-1 ring-[var(--accent-color)]'
-                            : watched
-                              ? 'border-emerald-500/40 bg-emerald-500/15'
-                              : 'border-[var(--glass-border)] bg-black/20'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setSelectedEp(ep)}
-                          title={`${ep.nameCn}${ep.airdate ? ` (${ep.airdate})` : ''}`}
-                          className="flex w-full items-center justify-between px-2 py-2 text-left"
-                        >
-                          <span className="font-medium text-[var(--text-primary)]">
-                            {ep.type === 0 ? ep.sort : `SP${ep.sort}`}
-                          </span>
-                          <span
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              void handleToggleWatched(ep)
-                            }}
-                            title={watched ? '取消已看' : '标记已看'}
-                            className={`flex h-4 w-4 items-center justify-center rounded transition ${
-                              watched
-                                ? 'bg-emerald-500 text-white'
-                                : 'bg-white/10 text-transparent hover:text-white/70'
-                            }`}
-                          >
-                            <Check className="h-3 w-3" />
-                          </span>
-                        </button>
-
-                        {progressPct > 0 && (
-                          <div className="h-0.5 w-full bg-white/10">
-                            <div
-                              className="h-full bg-[var(--accent-color)]"
-                              style={{ width: `${progressPct}%` }}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-
-              {/* 播放源面板：默认内置公开字幕组 BT/RSS，可切外部规则源 */}
-              <div className="rounded-xl border border-[var(--glass-border)] bg-black/20 p-4">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 rounded-lg bg-black/30 p-1">
-                    <button
-                      type="button"
-                      onClick={() => setSourceTab('bt')}
-                      className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
-                        sourceTab === 'bt'
-                          ? 'bg-[var(--accent-color)] text-white'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <Magnet className="h-3.5 w-3.5" />
-                      内置字幕组源 (BT / RSS)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSourceTab('rules')}
-                      className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
-                        sourceTab === 'rules'
-                          ? 'bg-[var(--accent-color)] text-white'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <Radio className="h-3.5 w-3.5" />
-                      外部规则源
-                    </button>
-                  </div>
-
-                  {sourceTab === 'rules' && resolvingUrl && (
-                    <button
-                      type="button"
-                      onClick={handleCancelSniff}
-                      className="flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-1 text-xs text-amber-200"
-                    >
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                      正在隐藏窗口嗅探视频流... 点击取消
-                    </button>
+                  {detail.subject.date && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-chip)] px-3 py-1 text-[var(--text-secondary)]">
+                      <Calendar className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                      {detail.subject.date} 开播
+                    </span>
                   )}
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-chip)] px-3 py-1 text-[var(--text-secondary)]">
+                    <Film className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                    {localStatBadgeText}
+                  </span>
                 </div>
 
-                {sourceTab === 'bt' ? (
-                  <BtSourcePanel
-                    subject={detail.subject}
-                    selectedEp={selectedEp}
-                    historyByEp={historyByEp}
-                    onCloseDrawer={onClose}
-                  />
-                ) : (
-                  <>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={sourceQuery}
-                    onChange={(e) => setSourceQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') void handleSearchSources()
-                    }}
-                    placeholder="输入番剧名在已启用的外部规则源中并发检索..."
-                    className="flex-1 rounded-lg border border-[var(--glass-border)] bg-black/30 px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-color)]"
-                  />
-                  <button
-                    type="button"
-                    disabled={searchingSources}
-                    onClick={() => void handleSearchSources()}
-                    className="flex items-center gap-1.5 rounded-lg bg-[var(--accent-color)] px-4 py-2 text-xs font-medium text-white hover:brightness-110 disabled:opacity-50"
-                  >
-                    {searchingSources ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Search className="h-3.5 w-3.5" />
-                    )}
-                    全源检索
-                  </button>
-                </div>
-
-                {sourceErrors.length > 0 && (
-                  <div className="mt-2.5 space-y-1 rounded-lg bg-rose-500/10 px-3 py-2 text-[11px] text-rose-300">
-                    {sourceErrors.map((err, i) => (
-                      <div key={i}>{err}</div>
+                {/* 作品标签 */}
+                {detail.subject.tags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {detail.subject.tags.slice(0, 8).map((tag) => (
+                      <span
+                        key={tag}
+                        className="rounded-lg border border-[var(--glass-border)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                      >
+                        {tag}
+                      </span>
                     ))}
                   </div>
                 )}
 
-                {sourceResults.length > 0 && (
-                  <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {sourceResults.map((item) => {
-                      const active = activeSourceItem?.pageUrl === item.pageUrl
+                {/* 简介 */}
+                {summaryText && (
+                  <div className="space-y-1">
+                    <p
+                      className={`text-xs leading-6 text-[var(--text-secondary)] ${
+                        expandSummary ? '' : 'line-clamp-3'
+                      }`}
+                    >
+                      {summaryText}
+                    </p>
+                    {summaryText.length > 110 && (
+                      <button
+                        type="button"
+                        onClick={() => setExpandSummary((v) => !v)}
+                        className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[var(--accent-color)] hover:underline"
+                      >
+                        {expandSummary ? (
+                          <>
+                            收起简介 <ChevronUp className="h-3.5 w-3.5" />
+                          </>
+                        ) : (
+                          <>
+                            展开全部简介 <ChevronDown className="h-3.5 w-3.5" />
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* 立即观看/继续观看按钮 + 下载按钮 + 追番状态切换（整排严格等高对齐） */}
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={isAnyPlaybackStarting}
+                    onClick={() =>
+                      void handleDirectPlayEpisode(
+                        localWatchStats.targetEpisode,
+                        'hero',
+                        localWatchStats.startPositionSec
+                      )
+                    }
+                    className="accent-btn inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-4 text-xs font-semibold shadow-sm"
+                  >
+                    {startingSourceTrigger === 'hero' && startingEpId !== null ? (
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                    ) : (
+                      <Play className="h-3.5 w-3.5 shrink-0 fill-current" />
+                    )}
+                    {startingSourceTrigger === 'hero' && startingEpId !== null
+                      ? '正在准备播放...'
+                      : localWatchStats.heroLabel}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={detail.episodes.length === 0}
+                    onClick={handleToggleDownloadSelectMode}
+                    className={`inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-4 text-xs font-medium transition ${
+                      downloadSelectMode
+                        ? 'accent-pill shadow-xs'
+                        : 'ui-btn-secondary'
+                    }`}
+                    title={
+                      downloadSelectMode
+                        ? '退出勾选下载模式'
+                        : '勾选下方剧集并选择片源批量下载'
+                    }
+                  >
+                    <Download className="h-3.5 w-3.5 shrink-0" />
+                    {downloadSelectMode ? '取消勾选' : '下载'}
+                  </button>
+
+                  <div className="inline-flex h-9 shrink-0 items-center rounded-xl border border-[var(--glass-border)] bg-[var(--surface-subtle)]">
+                    {COLLECTION_OPTIONS.map((opt, idx) => {
+                      const active = detail.collectionType === opt.type
+                      const isFirst = idx === 0
+                      const isLast = idx === COLLECTION_OPTIONS.length - 1
                       return (
                         <button
-                          key={`${item.sourceId}-${item.pageUrl}`}
+                          key={opt.type}
                           type="button"
-                          onClick={() => void handleSelectSourceItem(item)}
-                          className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition ${
+                          onClick={() => void handleChangeCollection(opt.type)}
+                          className={`inline-flex cursor-pointer items-center justify-center whitespace-nowrap px-3.5 text-xs font-medium transition ${
                             active
-                              ? 'border-[var(--accent-color)] bg-[var(--accent-soft)]'
-                              : 'border-[var(--glass-border)] bg-black/20 hover:border-[var(--accent-color)]/60'
+                              ? `accent-btn relative z-10 h-9 rounded-xl shadow-xs ${
+                                  isFirst ? '-ml-px' : ''
+                                } ${isLast ? '-mr-px' : ''}`
+                              : 'h-full rounded-[11px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
                           }`}
                         >
-                          <div className="min-w-0">
-                            <div className="truncate font-medium text-[var(--text-primary)]">
-                              {item.title}
-                            </div>
-                            <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                              {item.sourceName} · Tier {item.tier}
-                            </div>
-                          </div>
+                          {opt.label}
                         </button>
                       )
                     })}
                   </div>
-                )}
+                </div>
+              </div>
+            </div>
+          </GlassCard>
 
-                {/* 线路与集数 */}
-                {loadingDetail && (
-                  <div className="mt-4 flex items-center gap-2 text-xs text-[var(--text-muted)]">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-color)]" />
-                    正在解析线路与分集列表...
+          {/* 当前番剧的批量下载状态条（仅当本番剧存在下载任务时展示） */}
+          {subjectDownloads.length > 0 && (
+            <GlassCard
+              padding="md"
+              className="flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex min-w-0 items-center gap-2.5 text-xs">
+                <div
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                    subjectActiveDownloads.length > 0
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-color)]'
+                      : 'bg-[var(--success-bg)] text-[var(--success-text)]'
+                  }`}
+                >
+                  {subjectActiveDownloads.length > 0 ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="font-semibold text-[var(--text-primary)]">
+                    {subjectActiveDownloads.length > 0
+                      ? `正在批量下载：进行中 ${subjectActiveDownloads.length} 项，已完成 ${subjectCompletedDownloads.length} / ${subjectDownloads.length} 项`
+                      : `批量下载已结束：已完成 ${subjectCompletedDownloads.length} / ${subjectDownloads.length} 项`}
                   </div>
-                )}
+                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
+                    保存目录：{subjectDownloads[0].saveDir}
+                  </div>
+                </div>
+              </div>
 
-                {sourceDetail && sourceDetail.channels.length > 0 && (
-                  <div className="mt-4 space-y-3 border-t border-[var(--glass-border)] pt-3">
-                    <div className="flex flex-wrap gap-1.5">
-                      {sourceDetail.channels.map((ch, idx) => (
-                        <button
-                          key={ch.name + idx}
-                          type="button"
-                          onClick={() => setActiveChannelIdx(idx)}
-                          className={`rounded-lg px-2.5 py-1 text-xs transition ${
-                            activeChannelIdx === idx
-                              ? 'bg-[var(--accent-color)] text-white'
-                              : 'bg-white/5 text-[var(--text-secondary)] hover:bg-white/10'
-                          }`}
-                        >
-                          {ch.name} ({ch.episodes.length})
-                        </button>
-                      ))}
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void window.api.shell.openPath(subjectDownloads[0].saveDir)
+                  }
+                  className="ui-btn-secondary inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-medium"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  打开文件夹
+                </button>
+                <button
+                  type="button"
+                  onClick={openDownloadManager}
+                  className="accent-btn inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-xs"
+                >
+                  查看进度
+                </button>
+              </div>
+            </GlassCard>
+          )}
+
+          {/* 舒展对称的选集与进度 */}
+          <div ref={episodesSectionRef}>
+            <GlassCard padding="lg" className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <h2 className="text-base font-bold text-[var(--text-primary)]">
+                    选集与进度
+                  </h2>
+
+                  {hasSpecialEpisodes && (
+                    <div className="flex items-center gap-1 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-subtle)] p-0.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setEpFilter('main')}
+                        className={`cursor-pointer rounded-lg px-2.5 py-1 font-medium transition ${
+                          epFilter === 'main'
+                            ? 'accent-pill'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        正片 ({mainEpisodes.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEpFilter('all')}
+                        className={`cursor-pointer rounded-lg px-2.5 py-1 font-medium transition ${
+                          epFilter === 'all'
+                            ? 'accent-pill'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        全部 ({detail.episodes.length})
+                      </button>
                     </div>
+                  )}
+                </div>
 
-                    {activeChannel && (
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
-                        {activeChannel.episodes.map((epItem) => (
-                          <div
-                            key={epItem.url}
-                            className="flex items-center justify-between gap-1 rounded-lg border border-[var(--glass-border)] bg-black/25 px-2.5 py-1.5 text-xs"
-                          >
-                            <button
-                              type="button"
-                              disabled={Boolean(resolvingUrl)}
-                              onClick={() => void handlePlayEpisode(epItem, false)}
-                              className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[var(--text-primary)] hover:text-[var(--accent-color)] disabled:opacity-50"
-                              title="使用内置播放器播放"
-                            >
-                              <Play className="h-3 w-3 shrink-0" />
-                              <span className="truncate">{epItem.title}</span>
-                            </button>
+                {downloadSelectMode ? (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="text-[var(--text-secondary)]">
+                      已选{' '}
+                      <strong className="font-semibold text-[var(--accent-color)]">
+                        {selectedDownloadEpIds.size}
+                      </strong>{' '}
+                      集（支持 Shift 连选）
+                    </span>
 
-                            <button
-                              type="button"
-                              disabled={Boolean(resolvingUrl)}
-                              onClick={() => void handlePlayEpisode(epItem, true)}
-                              className="rounded p-1 text-[var(--text-muted)] hover:bg-white/10 hover:text-[var(--text-primary)] disabled:opacity-50"
-                              title="直接交由外部 MPV 播放"
-                            >
-                              <ExternalLink className="h-3 w-3" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
+                    <button
+                      type="button"
+                      onClick={handleToggleSelectAllDownload}
+                      className="ui-btn-secondary inline-flex h-7 cursor-pointer items-center justify-center whitespace-nowrap rounded-lg px-2.5 text-xs font-medium"
+                    >
+                      {allFilteredSelected ? '取消全选' : `全选 (${filteredEpisodes.length})`}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleToggleDownloadSelectMode}
+                      className="ui-btn-secondary inline-flex h-7 cursor-pointer items-center justify-center whitespace-nowrap rounded-lg px-2.5 text-xs font-medium"
+                    >
+                      取消
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={selectedDownloadEpIds.size === 0}
+                      onClick={() => setShowBatchDownloadModal(true)}
+                      className="accent-btn inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 text-xs font-semibold shadow-xs"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      确定选源 ({selectedDownloadEpIds.size})
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                    {startingSourceTrigger === 'episode' && startingEpId !== null ? (
+                      <span className="inline-flex items-center gap-1.5 text-[var(--accent-color)]">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        正在匹配片源并打开播放器...
+                      </span>
+                    ) : (
+                      <span>点击任意集数即可直接打开播放</span>
                     )}
                   </div>
                 )}
-                  </>
+              </div>
+
+              {visibleEpisodes.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[var(--glass-border-strong)] py-8 text-center text-xs text-[var(--text-muted)]">
+                  暂无分集信息
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+                    {visibleEpisodes.map((ep, idx) => {
+                      const hist = historyByEp.get(ep.id)
+                      const locallyWatched = isHistoryCompleted(hist, watchedThreshold)
+                      const isLatestLocal = localWatchStats.latestEpisode?.id === ep.id
+                      const progressPct =
+                        hist && hist.durationSec > 0
+                          ? Math.min(
+                              100,
+                              Math.round((hist.positionSec / hist.durationSec) * 100)
+                            )
+                          : 0
+                      const isCheckedForDownload =
+                        downloadSelectMode && selectedDownloadEpIds.has(ep.id)
+                      const isStartingThis =
+                        !downloadSelectMode &&
+                        startingSourceTrigger === 'episode' &&
+                        startingEpId === ep.id
+                      const subLabel =
+                        ep.nameCn || ep.name || (ep.airdate ? ep.airdate : '正片')
+
+                      return (
+                        <div
+                          key={ep.id}
+                          role="button"
+                          tabIndex={0}
+                          onClick={(e) => {
+                            if (downloadSelectMode) {
+                              handleToggleDownloadEpisode(ep, idx, e.shiftKey)
+                            } else {
+                              void handleDirectPlayEpisode(ep, 'episode')
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              if (downloadSelectMode) {
+                                handleToggleDownloadEpisode(ep, idx, e.shiftKey)
+                              } else {
+                                void handleDirectPlayEpisode(ep, 'episode')
+                              }
+                            }
+                          }}
+                          title={`${formatEpisodeLabel(ep)} ${ep.nameCn || ep.name || ''}${ep.airdate ? ` (${ep.airdate})` : ''}`}
+                          className={`group relative flex cursor-pointer flex-col justify-between overflow-hidden rounded-xl border transition ${
+                            isCheckedForDownload
+                              ? 'border-[var(--accent-color)] bg-[var(--accent-soft)] shadow-xs'
+                              : isStartingThis
+                                ? 'border-[var(--accent-color)] bg-[var(--accent-soft)]'
+                                : isLatestLocal && !downloadSelectMode
+                                  ? 'border-[var(--accent-border)] bg-[var(--accent-soft)]/50 hover:border-[var(--accent-color)]'
+                                  : locallyWatched && !downloadSelectMode
+                                    ? 'border-[var(--success-border)] bg-[var(--success-bg)] hover:border-[var(--accent-border)]'
+                                    : 'border-[var(--glass-border)] bg-[var(--surface-subtle)] hover:border-[var(--accent-border)] hover:bg-[var(--surface-hover)]'
+                          }`}
+                        >
+                          <div className="p-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`text-xs font-semibold ${
+                                  isCheckedForDownload || isStartingThis || (isLatestLocal && !downloadSelectMode)
+                                    ? 'text-[var(--accent-color)]'
+                                    : 'text-[var(--text-primary)]'
+                                }`}
+                              >
+                                {formatEpisodeLabel(ep)}
+                              </span>
+
+                              {downloadSelectMode ? (
+                                <span
+                                  aria-hidden="true"
+                                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${
+                                    isCheckedForDownload
+                                      ? 'border-[var(--accent-color)] bg-[var(--accent-color)] text-[var(--accent-fg)]'
+                                      : 'border-[var(--glass-border-strong)] bg-[var(--surface-base)] text-transparent'
+                                  }`}
+                                >
+                                  <Check className="h-3 w-3 stroke-[2.5]" />
+                                </span>
+                              ) : isStartingThis ? (
+                                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent-color)]" />
+                              ) : locallyWatched ? (
+                                <span className="shrink-0 text-[10px] font-medium text-[var(--success-text)]">
+                                  已看
+                                </span>
+                              ) : hist && hist.positionSec >= 5 ? (
+                                <span className="shrink-0 font-mono text-[10px] text-[var(--accent-color)]">
+                                  {formatDurationClock(hist.positionSec)}
+                                </span>
+                              ) : null}
+                            </div>
+
+                            <p className="mt-1.5 truncate text-[11px] text-[var(--text-muted)]">
+                              {subLabel}
+                            </p>
+                          </div>
+
+                          <div className="h-1 w-full bg-[var(--surface-chip)]">
+                            {progressPct > 0 && (
+                              <div
+                                className={`h-full transition-all ${
+                                  locallyWatched
+                                    ? 'bg-[var(--success-text)]'
+                                    : 'bg-[var(--accent-color)]'
+                                }`}
+                                style={{ width: `${progressPct}%` }}
+                              />
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+
+                  {totalVisibleCount > 48 && (
+                    <div className="flex justify-center pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowAllEps((v) => !v)}
+                        className="ui-btn-secondary flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs"
+                      >
+                        {showAllEps ? (
+                          <>
+                            收起部分剧集 <ChevronUp className="h-3.5 w-3.5" />
+                          </>
+                        ) : (
+                          <>
+                            展开全部 {totalVisibleCount} 集{' '}
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </GlassCard>
+          </div>
+
+          {/* 下方独立片源切换区 */}
+          <div ref={sourceSectionRef}>
+            <GlassCard padding="lg" className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--glass-border)] pb-4">
+                <div className="flex items-center gap-1.5 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-subtle)] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setSourceTab('bt')}
+                    className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+                      sourceTab === 'bt'
+                        ? 'accent-btn'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Magnet className="h-3.5 w-3.5" />
+                    字幕组片源
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSourceTab('rules')}
+                    className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+                      sourceTab === 'rules'
+                        ? 'accent-btn'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Radio className="h-3.5 w-3.5" />
+                    自定义在线源
+                  </button>
+                </div>
+
+                {sourceTab === 'rules' && resolvingUrl ? (
+                  <button
+                    type="button"
+                    onClick={handleCancelSniff}
+                    className="ui-badge-warning flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium"
+                  >
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    正在解析播放地址... 点击取消
+                  </button>
+                ) : (
+                  <span className="text-xs text-[var(--text-muted)]">
+                    点击任意片源即可自动打开播放器观看，并自动加载弹幕
+                  </span>
                 )}
               </div>
-            </>
+
+              {sourceTab === 'bt' ? (
+                <BtSourcePanel
+                  episodes={detail.episodes}
+                  filterEp={btFilterEp}
+                  onSelectFilterEp={setBtFilterEp}
+                  items={btItems}
+                  errors={btErrors}
+                  searching={btSearching}
+                  hasSearched={btHasSearched}
+                  queryText={btQueryText}
+                  onQueryTextChange={setBtQueryText}
+                  enabledSources={btEnabledSources}
+                  onToggleSource={handleToggleBtSource}
+                  onRunSearch={(kw, sources) =>
+                    void runBtSearch(
+                      kw,
+                      sources,
+                      detail.subject.name,
+                      btFilterEp?.type === 0 ? btFilterEp.sort : null
+                    )
+                  }
+                  startingItemId={startingBtItemId}
+                  busy={isAnyPlaybackStarting}
+                  onPlayItem={(item) => void handleManualPlayBtItem(item)}
+                />
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <div className="relative flex-1">
+                      <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                      <input
+                        type="text"
+                        value={sourceQuery}
+                        onChange={(e) => setSourceQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void handleSearchSources()
+                        }}
+                        placeholder="输入番剧名，在已启用的自定义在线源中搜索..."
+                        className="ui-input w-full py-2 pr-3 pl-9 text-xs"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={searchingSources}
+                      onClick={() => void handleSearchSources()}
+                      className="accent-btn flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-5 py-2 text-xs"
+                    >
+                      {searchingSources ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Search className="h-3.5 w-3.5" />
+                      )}
+                      搜索在线源
+                    </button>
+                  </div>
+
+                  {sourceErrors.length > 0 && (
+                    <div className="ui-badge-danger space-y-1 rounded-xl px-4 py-3 text-xs">
+                      {sourceErrors.map((err, i) => (
+                        <div key={i}>{err}</div>
+                      ))}
+                    </div>
+                  )}
+
+                  {sourceResults.length > 0 && (
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                      {sourceResults.map((item) => {
+                        const active = activeSourceItem?.pageUrl === item.pageUrl
+                        return (
+                          <button
+                            key={`${item.sourceId}-${item.pageUrl}`}
+                            type="button"
+                            onClick={() => void handleSelectSourceItem(item)}
+                            className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3.5 py-3 text-left text-xs transition ${
+                              active
+                                ? 'accent-pill'
+                                : 'border-[var(--glass-border)] bg-[var(--surface-subtle)] hover:border-[var(--accent-border)] hover:bg-[var(--surface-hover)]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate font-semibold text-[var(--text-primary)]">
+                                {item.title}
+                              </div>
+                              <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+                                {item.sourceName} · 优先级 {item.tier}
+                              </div>
+                            </div>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+
+                  {loadingDetail && (
+                    <div className="flex items-center gap-2 py-4 text-xs text-[var(--text-muted)]">
+                      <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-color)]" />
+                      正在读取线路与剧集列表...
+                    </div>
+                  )}
+
+                  {sourceDetail && sourceDetail.channels.length > 0 && (
+                    <div className="space-y-3.5 border-t border-[var(--glass-border)] pt-4">
+                      <div className="flex flex-wrap gap-2">
+                        {sourceDetail.channels.map((ch, idx) => (
+                          <button
+                            key={ch.name + idx}
+                            type="button"
+                            onClick={() => setActiveChannelIdx(idx)}
+                            className={`cursor-pointer rounded-xl px-3 py-1.5 text-xs font-medium transition ${
+                              activeChannelIdx === idx ? 'accent-btn' : 'ui-btn-secondary'
+                            }`}
+                          >
+                            {ch.name} ({ch.episodes.length})
+                          </button>
+                        ))}
+                      </div>
+
+                      {activeChannel && (
+                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                          {activeChannel.episodes.map((epItem) => (
+                            <div
+                              key={epItem.url}
+                              className="flex items-center justify-between gap-1.5 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs transition hover:border-[var(--accent-border)]"
+                            >
+                              <button
+                                type="button"
+                                disabled={Boolean(resolvingUrl)}
+                                onClick={() => void handlePlayRuleEpisode(epItem, false)}
+                                className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left font-medium text-[var(--text-primary)] hover:text-[var(--accent-color)] disabled:opacity-50"
+                                title="使用内置播放器观看"
+                              >
+                                <Play className="h-3 w-3 shrink-0 fill-current" />
+                                <span className="truncate">{epItem.title}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={Boolean(resolvingUrl)}
+                                onClick={() => void handlePlayRuleEpisode(epItem, true)}
+                                className="cursor-pointer rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                                title="用外部播放器打开"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </GlassCard>
+          </div>
+
+          {/* 批量下载选源弹窗 */}
+          {showBatchDownloadModal && selectedDownloadEpisodes.length > 0 && (
+            <BatchDownloadModal
+              subject={detail.subject}
+              selectedEpisodes={selectedDownloadEpisodes}
+              initialBtItems={btItems}
+              onMergeBtItems={handleMergeBtItems}
+              onClose={() => setShowBatchDownloadModal(false)}
+              onStarted={(startedCount) => {
+                setShowBatchDownloadModal(false)
+                setDownloadSelectMode(false)
+                setSelectedDownloadEpIds(new Set())
+                lastClickedEpIndexRef.current = null
+                pushToast(
+                  `已将 ${startedCount} 集加入后台批量下载队列`,
+                  'success'
+                )
+              }}
+            />
           )}
-        </div>
-      </div>
+        </>
+      )}
     </div>
   )
 }

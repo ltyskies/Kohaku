@@ -1,15 +1,6 @@
 import type { GamePlayStatus } from './galgame'
 
-// ==================== 仪表盘与年度热力图 ====================
-
-export interface HeatmapDay {
-  date: string // YYYY-MM-DD (本地日期)
-  galgameSec: number
-  animeSec: number
-  animeEpisodes: number
-  totalSec: number
-  level: 0 | 1 | 2 | 3 | 4
-}
+// ==================== 仪表盘与月度统计 ====================
 
 export interface MonthlyActivity {
   month: string // YYYY-MM
@@ -56,7 +47,6 @@ export interface DashboardSummary {
   currentStreakDays: number
   longestStreakDays: number
   activeDaysLast30: number
-  heatmapDays: HeatmapDay[]
   monthlyActivity: MonthlyActivity[]
   recentGames: RecentGameItem[]
   recentAnime: RecentAnimeItem[]

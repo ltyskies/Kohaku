@@ -4,11 +4,10 @@ import { useAppStore, type NavPage } from '@renderer/stores/useAppStore'
 import { cn } from '@renderer/lib/cn'
 
 const PAGE_LABELS: Record<NavPage, string> = {
-  dashboard: '仪表盘',
+  dashboard: '首页',
   galgame: 'Galgame 库',
   anime: '追番中心',
-  player: '播放器',
-  settings: '系统设置'
+  settings: '设置'
 }
 
 export function TitleBar() {
@@ -23,7 +22,7 @@ export function TitleBar() {
   }, [])
 
   return (
-    <header className="app-drag relative z-20 flex h-11 shrink-0 items-center justify-between border-b border-[var(--glass-border)] bg-[rgba(var(--glass-surface-rgb),calc(var(--glass-alpha)*0.82))] px-4 backdrop-blur-md">
+    <header className="app-drag relative z-20 flex h-11 shrink-0 items-center justify-between border-b border-[var(--glass-border)] bg-[rgba(var(--glass-surface-rgb),calc(var(--glass-alpha)*0.84))] px-5 backdrop-blur-md">
       <div className="flex items-center gap-2.5 text-sm">
         <span className="font-semibold tracking-wide text-[var(--text-primary)]">
           {PAGE_LABELS[activePage]}
@@ -34,18 +33,18 @@ export function TitleBar() {
         <button
           type="button"
           onClick={() => void toggleNsfwSafeMode()}
-          title="切换 NSFW 安全模式 (Ctrl+Shift+H)"
+          title="切换隐私模糊模式 (Ctrl+Shift+H)"
           className={cn(
             'mr-2 flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-all cursor-pointer',
             nsfwSafeMode
               ? 'accent-pill'
-              : 'border border-[var(--glass-border)] text-[var(--text-secondary)] hover:border-[var(--glass-border-strong)] hover:text-[var(--text-primary)]'
+              : 'border border-[var(--glass-border)] text-[var(--text-secondary)] hover:border-[var(--glass-border-strong)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
           )}
         >
           {nsfwSafeMode ? (
             <>
               <EyeOff className="h-3.5 w-3.5" />
-              <span>安全模式</span>
+              <span>隐私模糊</span>
             </>
           ) : (
             <>
@@ -59,7 +58,7 @@ export function TitleBar() {
           type="button"
           aria-label="最小化"
           onClick={() => void window.api.window.minimize()}
-          className="flex h-7 w-9 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-white/10 hover:text-[var(--text-primary)] cursor-pointer"
+          className="flex h-7 w-9 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
         >
           <Minus className="h-3.5 w-3.5" />
         </button>
@@ -68,7 +67,7 @@ export function TitleBar() {
           type="button"
           aria-label={isMaximized ? '还原窗口' : '最大化'}
           onClick={() => void window.api.window.toggleMaximize().then(setIsMaximized)}
-          className="flex h-7 w-9 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-white/10 hover:text-[var(--text-primary)] cursor-pointer"
+          className="flex h-7 w-9 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
         >
           {isMaximized ? (
             <Copy className="h-3.5 w-3.5" />

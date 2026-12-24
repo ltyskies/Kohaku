@@ -1,6 +1,7 @@
 import { useEffect, type CSSProperties } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'framer-motion'
+import { DownloadManagerModal } from '@renderer/components/DownloadManagerModal'
 import { Sidebar } from '@renderer/components/Sidebar'
 import { TitleBar } from '@renderer/components/TitleBar'
 import { ToastHost } from '@renderer/components/ToastHost'
@@ -10,6 +11,8 @@ import { AnimePage } from '@renderer/pages/Anime'
 import { PlayerPage } from '@renderer/pages/Player'
 import { SettingsPage } from '@renderer/pages/Settings'
 import { useAppStore } from '@renderer/stores/useAppStore'
+import { useDownloadStore } from '@renderer/stores/useDownloadStore'
+import { usePlayerStore } from '@renderer/stores/usePlayerStore'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -27,11 +30,19 @@ export function App() {
   const theme = useAppStore((s) => s.theme)
   const toggleNsfwSafeMode = useAppStore((s) => s.toggleNsfwSafeMode)
 
+  const mediaTarget = usePlayerStore((s) => s.mediaTarget)
+  const isPlayerOpen = usePlayerStore((s) => s.isOpen)
+  const initDownloads = useDownloadStore((s) => s.init)
+
   useEffect(() => {
     void hydrate()
   }, [hydrate])
 
-  // 全局 NSFW 安全模式快捷键 (Ctrl+Shift+H)
+  useEffect(() => {
+    return initDownloads()
+  }, [initDownloads])
+
+  // 全局隐私模糊模式快捷键 (Ctrl+Shift+H)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'h') {
@@ -43,7 +54,7 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [toggleNsfwSafeMode])
 
-  const renderNonPlayerPage = () => {
+  const renderPage = () => {
     switch (activePage) {
       case 'dashboard':
         return <DashboardPage />
@@ -53,8 +64,6 @@ export function App() {
         return <AnimePage />
       case 'settings':
         return <SettingsPage />
-      case 'player':
-        return null
     }
   }
 
@@ -81,41 +90,47 @@ export function App() {
           <TitleBar />
 
           <main
-            className="flex-1 overflow-y-auto px-6 py-6"
+            className="flex-1 overflow-y-auto px-7 py-6"
             style={{ scrollbarGutter: 'stable' }}
           >
-            {!hydrated ? (
-              <div className="flex h-full items-center justify-center text-sm text-[var(--text-muted)]">
-                正在加载 Kohaku 本地配置...
-              </div>
-            ) : (
-              <>
-                {/* 播放器常驻保活：切换其他页面时保持后台播放与当前进度，直到切换新视频、手动关闭视频或退出应用 */}
-                <div className={activePage === 'player' ? 'block' : 'hidden'}>
-                  <PlayerPage />
+            <div className="mx-auto w-full max-w-[1440px]">
+              {!hydrated ? (
+                <div className="flex h-[60vh] items-center justify-center text-sm text-[var(--text-muted)]">
+                  正在加载本地配置...
                 </div>
-
-                {activePage !== 'player' &&
-                  (theme.reduceMotion ? (
-                    renderNonPlayerPage()
-                  ) : (
-                    <AnimatePresence mode="wait">
-                      <motion.div
-                        key={activePage}
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -6 }}
-                        transition={{ duration: 0.16, ease: 'easeOut' }}
-                      >
-                        {renderNonPlayerPage()}
-                      </motion.div>
-                    </AnimatePresence>
-                  ))}
-              </>
-            )}
+              ) : theme.reduceMotion ? (
+                renderPage()
+              ) : (
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={activePage}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.16, ease: 'easeOut' }}
+                  >
+                    {renderPage()}
+                  </motion.div>
+                </AnimatePresence>
+              )}
+            </div>
           </main>
         </div>
 
+        {/* 沉浸式播放器浮层：点击在线番剧或本地视频后自动全窗口展开，收起小窗时后台保活，关闭时彻底卸载释放 */}
+        {mediaTarget && (
+          <div
+            className={
+              isPlayerOpen
+                ? 'app-no-drag fixed inset-0 z-50 flex flex-col overflow-hidden bg-[var(--surface-base)]'
+                : 'hidden'
+            }
+          >
+            <PlayerPage />
+          </div>
+        )}
+
+        <DownloadManagerModal />
         <ToastHost />
       </div>
     </QueryClientProvider>

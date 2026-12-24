@@ -5,7 +5,6 @@ import { resolveBangumiSubjectTitle } from '@main/services/api/bangumi'
 import type {
   DashboardSummary,
   GamePlayStatus,
-  HeatmapDay,
   MonthlyActivity,
   RecentAnimeItem,
   RecentGameItem
@@ -24,12 +23,13 @@ function formatLocalMonth(date: Date): string {
   return `${y}-${m}`
 }
 
-function computeLevel(totalSec: number): 0 | 1 | 2 | 3 | 4 {
-  if (totalSec <= 0) return 0
-  if (totalSec < 1800) return 1 // < 30 min
-  if (totalSec < 5400) return 2 // 30 ~ 90 min
-  if (totalSec < 10800) return 3 // 90 ~ 180 min
-  return 4 // >= 3h
+function parseLocalDate(dateKey: string): Date {
+  const [y, m, d] = dateKey.split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+
+function addDays(date: Date, delta: number): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + delta)
 }
 
 function normalizePlayStatus(raw: string): GamePlayStatus {
@@ -64,29 +64,19 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
   const totalAnimeSyncedCount = allWatchHistory.filter((h) => h.syncedToBgm === 1).length
   let totalAnimeWatchSec = 0
 
-  // 3. 按自然日和自然月聚合活动
-  const dayMap = new Map<
-    string,
-    { galgameSec: number; animeSec: number; animeEpisodes: number }
-  >()
+  // 3. 记录活跃日期并按自然月聚合时长
+  const activeDateSet = new Set<string>()
   const monthMap = new Map<
     string,
     { galgameSec: number; animeSec: number; animeEpisodes: number }
   >()
 
-  const addDayBucket = (
-    dateKey: string,
+  const addMonthBucket = (
     monthKey: string,
     galSec: number,
     aniSec: number,
     aniEp: number
   ) => {
-    const d = dayMap.get(dateKey) ?? { galgameSec: 0, animeSec: 0, animeEpisodes: 0 }
-    d.galgameSec += galSec
-    d.animeSec += aniSec
-    d.animeEpisodes += aniEp
-    dayMap.set(dateKey, d)
-
     const m = monthMap.get(monthKey) ?? { galgameSec: 0, animeSec: 0, animeEpisodes: 0 }
     m.galgameSec += galSec
     m.animeSec += aniSec
@@ -99,7 +89,10 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
     if (!ts) continue
     const dt = new Date(ts)
     const sec = Math.max(0, session.durationSec || 0)
-    addDayBucket(formatLocalDate(dt), formatLocalMonth(dt), sec, 0, 0)
+    if (sec > 0) {
+      activeDateSet.add(formatLocalDate(dt))
+    }
+    addMonthBucket(formatLocalMonth(dt), sec, 0, 0)
   }
 
   for (const history of allWatchHistory) {
@@ -118,80 +111,53 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
 
     if (!history.updatedAt) continue
     const dt = new Date(history.updatedAt)
-    addDayBucket(formatLocalDate(dt), formatLocalMonth(dt), 0, sec, 1)
+    activeDateSet.add(formatLocalDate(dt))
+    addMonthBucket(formatLocalMonth(dt), 0, sec, 1)
   }
 
-  // 4. 构建 53 周 GitHub 风格日历网格（从 52 周前的周日到今天）
+  // 4. 连续活跃天数 & 近 30 天活跃天数
   const today = new Date()
   today.setHours(0, 0, 0, 0)
 
-  const startDate = new Date(today)
-  startDate.setDate(startDate.getDate() - 364)
-  // 对齐到该周周日，保证前端 7 行列网格完美对齐
-  startDate.setDate(startDate.getDate() - startDate.getDay())
-
-  const heatmapDays: HeatmapDay[] = []
-  const cursor = new Date(startDate)
-  while (cursor <= today) {
-    const key = formatLocalDate(cursor)
-    const bucket = dayMap.get(key)
-    const galgameSec = bucket?.galgameSec ?? 0
-    const animeSec = bucket?.animeSec ?? 0
-    const animeEpisodes = bucket?.animeEpisodes ?? 0
-    const totalSec = galgameSec + animeSec
-    heatmapDays.push({
-      date: key,
-      galgameSec,
-      animeSec,
-      animeEpisodes,
-      totalSec,
-      level: computeLevel(totalSec)
-    })
-    cursor.setDate(cursor.getDate() + 1)
-  }
-
-  // 5. 连续活跃天数 & 近 30 天活跃天数
+  const sortedActiveDates = Array.from(activeDateSet).sort()
   let longestStreakDays = 0
   let runningStreak = 0
-  for (const day of heatmapDays) {
-    if (day.totalSec > 0 || day.animeEpisodes > 0) {
+  let prevDate: Date | null = null
+  for (const key of sortedActiveDates) {
+    const cur = parseLocalDate(key)
+    if (prevDate && formatLocalDate(addDays(prevDate, 1)) === key) {
       runningStreak += 1
-      if (runningStreak > longestStreakDays) {
-        longestStreakDays = runningStreak
-      }
     } else {
-      runningStreak = 0
+      runningStreak = 1
     }
+    if (runningStreak > longestStreakDays) {
+      longestStreakDays = runningStreak
+    }
+    prevDate = cur
   }
 
   let currentStreakDays = 0
-  const lastIdx = heatmapDays.length - 1
-  if (lastIdx >= 0) {
-    let idx = lastIdx
-    // 今天还没活跃时，若昨天有活跃也计入当前连续天数
-    if (
-      heatmapDays[idx].totalSec === 0 &&
-      heatmapDays[idx].animeEpisodes === 0 &&
-      idx > 0 &&
-      (heatmapDays[idx - 1].totalSec > 0 || heatmapDays[idx - 1].animeEpisodes > 0)
-    ) {
-      idx -= 1
+  let streakCursor = new Date(today)
+  // 今天还没活跃时，若昨天有活跃也计入当前连续天数
+  if (!activeDateSet.has(formatLocalDate(streakCursor))) {
+    const yesterday = addDays(streakCursor, -1)
+    if (activeDateSet.has(formatLocalDate(yesterday))) {
+      streakCursor = yesterday
     }
-    while (
-      idx >= 0 &&
-      (heatmapDays[idx].totalSec > 0 || heatmapDays[idx].animeEpisodes > 0)
-    ) {
-      currentStreakDays += 1
-      idx -= 1
+  }
+  while (activeDateSet.has(formatLocalDate(streakCursor))) {
+    currentStreakDays += 1
+    streakCursor = addDays(streakCursor, -1)
+  }
+
+  let activeDaysLast30 = 0
+  for (let offset = 0; offset < 30; offset++) {
+    if (activeDateSet.has(formatLocalDate(addDays(today, -offset)))) {
+      activeDaysLast30 += 1
     }
   }
 
-  const last30Slice = heatmapDays.slice(-30)
-  const activeDaysLast30 = last30Slice.filter(
-    (d) => d.totalSec > 0 || d.animeEpisodes > 0
-  ).length
-
-  // 6. 近 12 个月月度柱状统计
+  // 5. 近 12 个月月度柱状统计
   const monthlyActivity: MonthlyActivity[] = []
   for (let offset = 11; offset >= 0; offset--) {
     const dt = new Date(today.getFullYear(), today.getMonth() - offset, 1)
@@ -206,7 +172,7 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
     })
   }
 
-  // 7. 最近游玩的 Galgame（按 lastPlayedAt 优先，其次 updatedAt）
+  // 6. 最近游玩的 Galgame（按 lastPlayedAt 优先，其次 updatedAt）
   const recentGames: RecentGameItem[] = [...allGames]
     .sort((a, b) => {
       const aTime = a.lastPlayedAt ?? 0
@@ -227,7 +193,7 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
       developer: g.developer
     }))
 
-  // 8. 最近观看的番剧（并发解析 Bangumi 番剧名并走内存缓存）
+  // 7. 最近观看的番剧（并发解析 Bangumi 番剧名并走内存缓存）
   const recentRawAnime = allWatchHistory.slice(0, 6)
   const uniqueSubjectIds = Array.from(new Set(recentRawAnime.map((h) => h.bangumiSubjectId)))
   const resolvedEntries = await Promise.all(
@@ -260,7 +226,6 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
     currentStreakDays,
     longestStreakDays,
     activeDaysLast30,
-    heatmapDays,
     monthlyActivity,
     recentGames,
     recentAnime

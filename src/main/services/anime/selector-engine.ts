@@ -1,5 +1,6 @@
 import * as cheerio from 'cheerio'
 import { fetchText } from '@main/services/api/http'
+import { formatUserError } from '@shared/utils/error-message'
 import type {
   AnimeMultiSourceSearchResult,
   AnimeResolvedSource,
@@ -163,7 +164,7 @@ export async function searchAnimeAcrossSources(
         errors.push({
           sourceId: source.rule.id,
           sourceName: source.rule.name,
-          message: err instanceof Error ? err.message : '检索失败'
+          message: formatUserError(err, '暂时无法访问该片源')
         })
       }
     }

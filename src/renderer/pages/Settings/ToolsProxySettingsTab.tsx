@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { FolderOpen, Globe, HardDrive, Loader2, Trash2 } from 'lucide-react'
+import { FolderOpen, Globe, HardDrive, Loader2, Trash2, Wrench } from 'lucide-react'
 import { GlassCard } from '@renderer/components/GlassCard'
 import { useAppStore } from '@renderer/stores/useAppStore'
+import { formatUserError } from '@shared/utils/error-message'
 import type { BtCacheStats } from '@shared/types'
 
 function formatBytes(bytes: number): string {
@@ -44,7 +45,7 @@ export function ToolsProxySettingsTab() {
   ) => {
     const selected = await window.api.dialog.pickFile({
       title,
-      filters: [{ name: '可执行文件', extensions: ['exe'] }]
+      filters: [{ name: '应用程序', extensions: ['exe'] }]
     })
     if (selected) {
       await updateTools({ [field]: selected })
@@ -74,44 +75,44 @@ export function ToolsProxySettingsTab() {
       await refreshCacheStats()
       pushToast(
         res.freedBytes > 0
-          ? `已清空 BT 缓存，释放 ${formatBytes(res.freedBytes)}`
-          : 'BT 缓存目录已是空的',
+          ? `已清空视频缓存，释放 ${formatBytes(res.freedBytes)}`
+          : '视频缓存目录已是空的',
         'success'
       )
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '清理 BT 缓存失败', 'error')
+      pushToast(formatUserError(err, '清理视频缓存失败，请稍后重试'), 'error')
     } finally {
       setClearingCache(false)
     }
   }
 
   return (
-    <div className="flex flex-col gap-5">
-      <GlassCard>
-        <div className="mb-4 flex items-center gap-2">
+    <div className="flex flex-col gap-6">
+      <GlassCard padding="lg">
+        <div className="mb-5 flex items-center gap-2.5">
           <HardDrive className="h-4 w-4 text-[var(--accent-color)]" />
           <div>
-            <h3 className="text-base font-semibold">缓存与下载目录</h3>
-            <p className="text-xs text-[var(--text-muted)]">
-              视频缓存位置、默认下载/导出位置与自动过期清理策略
+            <h3 className="text-base font-semibold text-[var(--text-primary)]">缓存与文件夹</h3>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              设置在线视频缓存、下载保存以及游戏存档备份的默认文件夹
             </p>
           </div>
         </div>
 
         <div className="space-y-4">
           <PathPickerRow
-            label="视频缓存目录"
-            placeholder="默认存入安装目录下的 bt-cache 文件夹"
+            label="在线视频缓存目录"
+            placeholder="默认保存在安装目录下的 bt-cache 文件夹"
             value={tools.btCacheDir}
             onChange={(v) => void updateTools({ btCacheDir: v })}
             onBrowse={() =>
-              void pickDirectory('btCacheDir', '选择 BT 缓存目录', 'BT 缓存目录')
+              void pickDirectory('btCacheDir', '选择视频缓存目录', '视频缓存目录')
             }
           />
 
           <PathPickerRow
             label="默认下载与导出目录"
-            placeholder="默认存入安装目录下的 downloads 文件夹"
+            placeholder="默认保存在安装目录下的 downloads 文件夹"
             value={tools.downloadDir}
             onChange={(v) => void updateTools({ downloadDir: v })}
             onBrowse={() =>
@@ -120,23 +121,23 @@ export function ToolsProxySettingsTab() {
           />
 
           <PathPickerRow
-            label="Galgame 存档快照默认目录"
-            placeholder="默认存入安装目录下的 backups\galgame 文件夹"
+            label="Galgame 存档备份默认目录"
+            placeholder="默认保存在安装目录下的 backups\galgame 文件夹"
             value={tools.defaultBackupDir}
             onChange={(v) => void updateTools({ defaultBackupDir: v })}
             onBrowse={() =>
               void pickDirectory(
                 'defaultBackupDir',
                 '选择 Galgame 存档默认备份目录',
-                '默认备份目录'
+                '存档备份目录'
               )
             }
           />
 
-          <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-xs text-[var(--text-secondary)]">
-                BT 缓存自动过期时间
+              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                视频缓存自动清理周期
               </label>
               <select
                 value={tools.btCacheRetentionDays}
@@ -144,22 +145,22 @@ export function ToolsProxySettingsTab() {
                   void updateTools({
                     btCacheRetentionDays: Number.parseInt(e.target.value, 10)
                   })
-                  pushToast('缓存过期策略已保存', 'success')
+                  pushToast('缓存清理周期已保存', 'success')
                 }}
-                className="w-full rounded-lg border border-[var(--glass-border)] bg-[var(--surface-base)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent-border)]"
+                className="ui-input w-full px-3 py-2 text-sm"
               >
-                <option value={0}>切集 / 退出应用时立即清理</option>
+                <option value={0}>切集或退出软件时立即清理</option>
                 <option value={1}>保留 1 天</option>
                 <option value={3}>保留 3 天</option>
                 <option value={7}>保留 7 天</option>
                 <option value={30}>保留 30 天</option>
-                <option value={-1}>永不按时间自动清理</option>
+                <option value={-1}>永不自动清理</option>
               </select>
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs text-[var(--text-secondary)]">
-                BT 缓存容量上限
+              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                视频缓存空间上限
               </label>
               <select
                 value={tools.btCacheMaxSizeGb}
@@ -167,9 +168,9 @@ export function ToolsProxySettingsTab() {
                   void updateTools({
                     btCacheMaxSizeGb: Number.parseInt(e.target.value, 10)
                   })
-                  pushToast('缓存容量上限已保存', 'success')
+                  pushToast('缓存空间上限已保存', 'success')
                 }}
-                className="w-full rounded-lg border border-[var(--glass-border)] bg-[var(--surface-base)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent-border)]"
+                className="ui-input w-full px-3 py-2 text-sm"
               >
                 <option value={2}>2 GB</option>
                 <option value={5}>5 GB</option>
@@ -181,10 +182,10 @@ export function ToolsProxySettingsTab() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--glass-border)] bg-black/15 px-3.5 py-2.5 text-xs">
+          <div className="glass-subtle flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
             <div className="min-w-0 text-[var(--text-secondary)]">
               <span>
-                当前 BT 缓存占用：
+                当前视频缓存占用：
                 <strong className="ml-1 text-[var(--text-primary)]">
                   {cacheStats ? formatBytes(cacheStats.totalBytes) : '统计中...'}
                 </strong>
@@ -206,7 +207,7 @@ export function ToolsProxySettingsTab() {
                 <button
                   type="button"
                   onClick={() => void window.api.shell.openPath(cacheStats.cacheRoot)}
-                  className="flex items-center gap-1.5 rounded-lg border border-[var(--glass-border)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:border-[var(--glass-border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
+                  className="ui-btn-secondary flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer"
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
                   打开目录
@@ -216,7 +217,7 @@ export function ToolsProxySettingsTab() {
                 type="button"
                 disabled={clearingCache}
                 onClick={() => void handleClearBtCache()}
-                className="flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-500/15 px-3 py-1.5 text-xs text-rose-200 hover:bg-rose-500/25 disabled:opacity-50 cursor-pointer"
+                className="ui-badge-danger flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition hover:opacity-85 disabled:opacity-50 cursor-pointer"
               >
                 {clearingCache ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -230,15 +231,20 @@ export function ToolsProxySettingsTab() {
         </div>
       </GlassCard>
 
-      <GlassCard>
-        <h3 className="mb-1 text-base font-semibold">Windows 外部工具联动</h3>
-        <p className="mb-4 text-xs text-[var(--text-muted)]">
-          配置本地辅助工具路径，供 Galgame 启动器与外部 MPV 播放调用
-        </p>
+      <GlassCard padding="lg">
+        <div className="mb-5 flex items-center gap-2.5">
+          <Wrench className="h-4 w-4 text-[var(--accent-color)]" />
+          <div>
+            <h3 className="text-base font-semibold text-[var(--text-primary)]">本地辅助工具</h3>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              关联电脑上已安装的转区、画面放大或外部播放器程序，方便一键调用
+            </p>
+          </div>
+        </div>
 
         <div className="space-y-4">
           <PathPickerRow
-            label="Locale Emulator (LEProc.exe)"
+            label="Locale Emulator 转区工具 (LEProc.exe)"
             placeholder="例如：C:\Tools\LocaleEmulator\LEProc.exe"
             value={tools.localeEmulatorPath}
             onChange={(v) => void updateTools({ localeEmulatorPath: v })}
@@ -246,7 +252,7 @@ export function ToolsProxySettingsTab() {
           />
 
           <PathPickerRow
-            label="Magpie 超分缩放 (Magpie.exe)"
+            label="Magpie 画面放大工具 (Magpie.exe)"
             placeholder="例如：C:\Tools\Magpie\Magpie.exe"
             value={tools.magpiePath}
             onChange={(v) => void updateTools({ magpiePath: v })}
@@ -263,19 +269,19 @@ export function ToolsProxySettingsTab() {
         </div>
       </GlassCard>
 
-      <GlassCard>
-        <div className="mb-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
+      <GlassCard padding="lg">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
             <Globe className="h-4 w-4 text-[var(--accent-color)]" />
             <div>
-              <h3 className="text-base font-semibold">主进程网络代理</h3>
-              <p className="text-xs text-[var(--text-muted)]">
-                用于主进程代理请求 Bangumi / VNDB / YMGal 及外部追番规则源
+              <h3 className="text-base font-semibold text-[var(--text-primary)]">网络代理</h3>
+              <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                当访问 Bangumi、VNDB、YMGal 或在线番剧较慢时，可开启本地代理加速
               </p>
             </div>
           </div>
 
-          <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+          <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
             <span>启用代理</span>
             <input
               type="checkbox"
@@ -286,16 +292,18 @@ export function ToolsProxySettingsTab() {
           </label>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div>
-            <label className="mb-1 block text-xs text-[var(--text-secondary)]">协议</label>
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+              协议
+            </label>
             <select
               value={proxy.protocol}
               disabled={!proxy.enabled}
               onChange={(e) =>
                 void updateProxy({ protocol: e.target.value as 'http' | 'socks5' })
               }
-              className="w-full rounded-lg border border-[var(--glass-border)] bg-[var(--surface-base)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none disabled:opacity-45"
+              className="ui-input w-full px-3 py-2 text-sm disabled:opacity-45"
             >
               <option value="http">HTTP</option>
               <option value="socks5">SOCKS5</option>
@@ -303,19 +311,23 @@ export function ToolsProxySettingsTab() {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-[var(--text-secondary)]">主机</label>
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+              主机地址
+            </label>
             <input
               type="text"
               disabled={!proxy.enabled}
               value={proxy.host}
               onChange={(e) => void updateProxy({ host: e.target.value })}
               placeholder="127.0.0.1"
-              className="w-full rounded-lg border border-[var(--glass-border)] bg-black/15 px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent-border)] disabled:opacity-45"
+              className="ui-input w-full px-3 py-2 text-sm disabled:opacity-45"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-[var(--text-secondary)]">端口</label>
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+              端口
+            </label>
             <input
               type="number"
               disabled={!proxy.enabled}
@@ -324,7 +336,7 @@ export function ToolsProxySettingsTab() {
                 void updateProxy({ port: Number.parseInt(e.target.value, 10) || 7890 })
               }
               placeholder="7890"
-              className="w-full rounded-lg border border-[var(--glass-border)] bg-black/15 px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent-border)] disabled:opacity-45"
+              className="ui-input w-full px-3 py-2 text-sm disabled:opacity-45"
             />
           </div>
         </div>
@@ -350,19 +362,21 @@ function PathPickerRow({
 }: PathPickerRowProps) {
   return (
     <div>
-      <label className="mb-1.5 block text-xs text-[var(--text-secondary)]">{label}</label>
+      <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+        {label}
+      </label>
       <div className="flex gap-2">
         <input
           type="text"
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
-          className="flex-1 rounded-lg border border-[var(--glass-border)] bg-black/15 px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent-border)]"
+          className="ui-input flex-1 px-3 py-2 text-sm"
         />
         <button
           type="button"
           onClick={onBrowse}
-          className="flex items-center gap-1.5 rounded-lg border border-[var(--glass-border)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--glass-border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
+          className="ui-btn-secondary flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium cursor-pointer"
         >
           <FolderOpen className="h-3.5 w-3.5" />
           浏览

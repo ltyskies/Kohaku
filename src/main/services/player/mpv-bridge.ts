@@ -230,7 +230,7 @@ export async function launchMpv(input: MpvLaunchInput): Promise<MpvStatusEvent> 
   const { tools } = getSettingsBundle()
   const mpvExe = tools.mpvPath.trim() || 'mpv.exe'
   if (tools.mpvPath.trim() && !existsSync(tools.mpvPath.trim())) {
-    throw new Error(`未找到配置路径下的 mpv.exe：${tools.mpvPath.trim()}`)
+    throw new Error('未找到外部播放器程序，请在「设置 -> 工具与网络」中重新选择')
   }
 
   const args: string[] = [
@@ -291,8 +291,8 @@ export async function launchMpv(input: MpvLaunchInput): Promise<MpvStatusEvent> 
 
       activeSession = session
 
-      proc.on('error', (err) => {
-        cleanupSession(session, `外部 MPV 运行异常：${err.message}`)
+      proc.on('error', () => {
+        cleanupSession(session, '外部播放器运行异常，已退出')
       })
 
       proc.on('exit', () => {
@@ -309,15 +309,13 @@ export async function launchMpv(input: MpvLaunchInput): Promise<MpvStatusEvent> 
       resolve(initialStatus)
     }
 
-    const onStartupError = (err: Error) => {
+    const onStartupError = () => {
       if (settled) return
       settled = true
       proc.off('spawn', onSpawn)
       session.closed = true
       reject(
-        new Error(
-          `启动 mpv.exe 失败：${err.message}（请在「设置 -> 工具路径」配置 mpv.exe）`
-        )
+        new Error('无法启动外部播放器，请在「设置 -> 工具与网络」检查播放器路径')
       )
     }
 

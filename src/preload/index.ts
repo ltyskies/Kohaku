@@ -8,6 +8,8 @@ import type {
   AppSettingsBundle,
   BgmCollectionType,
   BgmEpisodeStatus,
+  BtDownloadEnqueueItem,
+  BtDownloadTask,
   BtSearchInput,
   BtStreamStartInput,
   BtStreamStatus,
@@ -202,6 +204,28 @@ const api: KohakuApi = {
       return () => {
         ipcRenderer.removeListener(IPC_CHANNELS.ANIME_BT_STATUS_CHANGED, listener)
       }
+    },
+
+    enqueueBtDownloads: (items: BtDownloadEnqueueItem[]) =>
+      ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_DOWNLOAD_ENQUEUE, items),
+    listBtDownloads: () => ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_DOWNLOAD_LIST),
+    cancelBtDownload: (taskId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_DOWNLOAD_CANCEL, taskId),
+    retryBtDownload: (taskId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_DOWNLOAD_RETRY, taskId),
+    removeBtDownload: (taskId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_DOWNLOAD_REMOVE, taskId),
+    clearFinishedBtDownloads: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_DOWNLOAD_CLEAR_FINISHED),
+    getDefaultDownloadDir: (subjectTitle?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_DOWNLOAD_DEFAULT_DIR, subjectTitle),
+    onBtDownloadsChanged: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, tasks: BtDownloadTask[]) =>
+        callback(tasks)
+      ipcRenderer.on(IPC_CHANNELS.ANIME_BT_DOWNLOADS_CHANGED, listener)
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.ANIME_BT_DOWNLOADS_CHANGED, listener)
+      }
     }
   },
   player: {
@@ -213,8 +237,14 @@ const api: KohakuApi = {
       ipcRenderer.invoke(IPC_CHANNELS.PLAYER_SEARCH_DANMAKU, animeName, episodeName),
     getDanmakuComments: (episodeId: number, forceRefresh?: boolean) =>
       ipcRenderer.invoke(IPC_CHANNELS.PLAYER_GET_DANMAKU, episodeId, forceRefresh),
+    getDanmakuCacheStats: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.PLAYER_DANMAKU_CACHE_STATS),
+    clearDanmakuCache: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.PLAYER_DANMAKU_CLEAR_CACHE),
     listWatchHistory: (bangumiSubjectId?: number) =>
       ipcRenderer.invoke(IPC_CHANNELS.PLAYER_LIST_HISTORY, bangumiSubjectId),
+    listWatchSummaries: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.PLAYER_LIST_WATCH_SUMMARIES),
     saveWatchProgress: (input: SaveWatchProgressInput) =>
       ipcRenderer.invoke(IPC_CHANNELS.PLAYER_SAVE_PROGRESS, input),
     launchMpv: (input: MpvLaunchInput) =>

@@ -10,6 +10,7 @@ import {
   registerLocalMediaProtocol
 } from '@main/services/anime/media-sources'
 import { initStreamHeaderProxy } from '@main/services/anime/header-proxy'
+import { shutdownBtDownloader } from '@main/services/anime/bt-downloader'
 import { pruneBtCache, shutdownBtStreamer } from '@main/services/anime/bt-streamer'
 import { cancelActiveSniff } from '@main/services/anime/sniffer'
 import { closeBangumiAuthWindow } from '@main/services/api/bangumi-auth'
@@ -138,6 +139,7 @@ if (!gotSingleInstanceLock) {
     closeBangumiAuthWindow()
     cancelActiveSniff()
     shutdownBtStreamer()
+    shutdownBtDownloader()
     stopMpv()
     stopAllTrackers()
     closeDatabase()

@@ -9,7 +9,7 @@ interface GlassCardProps extends HTMLAttributes<HTMLDivElement> {
 
 const PADDING_MAP = {
   none: '',
-  sm: 'p-3.5',
+  sm: 'p-4',
   md: 'p-5',
   lg: 'p-6'
 } as const

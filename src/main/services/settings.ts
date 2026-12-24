@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm'
 import { getDb } from '@main/db/client'
 import { appSettings } from '@main/db/schema'
 import {
+  DEFAULT_DANMAKU_CONFIG,
   DEFAULT_GENERAL_CONFIG,
   DEFAULT_PROXY_CONFIG,
   DEFAULT_SETTINGS_BUNDLE,
@@ -63,6 +64,10 @@ export function getSettingsBundle(): AppSettingsBundle {
     general: {
       ...DEFAULT_GENERAL_CONFIG,
       ...safeParseJson(map.get(sectionDbKey('general')), {})
+    },
+    danmaku: {
+      ...DEFAULT_DANMAKU_CONFIG,
+      ...safeParseJson(map.get(sectionDbKey('danmaku')), {})
     }
   }
 }
@@ -88,7 +93,7 @@ export function updateSettingsSection<K extends SettingsSectionKey>(
 
 export function setSecret(key: SecretKey, plainValue: string): SecretStatusMap {
   if (!safeStorage.isEncryptionAvailable()) {
-    throw new Error('系统安全加密服务不可用，拒绝明文保存敏感凭证')
+    throw new Error('当前系统加密服务不可用，暂时无法安全保存登录信息')
   }
 
   const trimmed = plainValue.trim()

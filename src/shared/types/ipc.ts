@@ -4,6 +4,7 @@ import type {
   AnimeSourceDetailResult,
   AnimeSourcePref,
   AnimeSubscriptionRecord,
+  AnimeSubjectWatchSummary,
   AnimeWatchHistoryRecord,
   BgmAnimeSubject,
   BgmCollectionItem,
@@ -13,11 +14,14 @@ import type {
   BgmSubjectDetail,
   BgmUserProfile,
   BtCacheStats,
+  BtDownloadEnqueueItem,
+  BtDownloadTask,
   BtSearchInput,
   BtSearchResult,
   BtStreamStartInput,
   BtStreamStartResult,
   BtStreamStatus,
+  DanmakuCacheStats,
   DanmakuFetchResult,
   DandanEpisodeMatch,
   MpvLaunchInput,
@@ -229,6 +233,15 @@ export interface KohakuApi {
     getBtCacheStats: () => Promise<BtCacheStats>
     clearBtCache: () => Promise<{ cleared: boolean; freedBytes: number }>
     onBtStatusChanged: (callback: (status: BtStreamStatus) => void) => () => void
+
+    enqueueBtDownloads: (items: BtDownloadEnqueueItem[]) => Promise<BtDownloadTask[]>
+    listBtDownloads: () => Promise<BtDownloadTask[]>
+    cancelBtDownload: (taskId: string) => Promise<void>
+    retryBtDownload: (taskId: string) => Promise<void>
+    removeBtDownload: (taskId: string) => Promise<void>
+    clearFinishedBtDownloads: () => Promise<void>
+    getDefaultDownloadDir: (subjectTitle?: string) => Promise<string>
+    onBtDownloadsChanged: (callback: (tasks: BtDownloadTask[]) => void) => () => void
   }
   player: {
     setStreamHeaders: (streamUrl: string, headers: StreamHeaders) => Promise<void>
@@ -241,9 +254,12 @@ export interface KohakuApi {
       episodeId: number,
       forceRefresh?: boolean
     ) => Promise<DanmakuFetchResult>
+    getDanmakuCacheStats: () => Promise<DanmakuCacheStats>
+    clearDanmakuCache: () => Promise<{ cleared: boolean; freedBytes: number }>
     listWatchHistory: (
       bangumiSubjectId?: number
     ) => Promise<AnimeWatchHistoryRecord[]>
+    listWatchSummaries: () => Promise<AnimeSubjectWatchSummary[]>
     saveWatchProgress: (
       input: SaveWatchProgressInput
     ) => Promise<SaveWatchProgressResult>

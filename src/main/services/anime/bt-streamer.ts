@@ -1,7 +1,6 @@
 import { randomUUID } from 'crypto'
 import type { BrowserWindow } from 'electron'
 import {
-  existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -18,7 +17,7 @@ import torrentStream, {
   type TorrentStreamFile
 } from 'torrent-stream'
 import { fetchBuffer } from '@main/services/api/http'
-import { resolveInstallSubdir } from '@main/services/paths'
+import { ENGINE_TRACKERS, resolveBtRoot } from './bt-config'
 import { formatUserError } from '@shared/utils/error-message'
 import { getSettingsBundle } from '@main/services/settings'
 import { IPC_CHANNELS } from '@shared/ipc-channels'
@@ -31,17 +30,8 @@ import type {
   BtStreamStatus
 } from '@shared/types'
 import { waitForMetadata } from './bt-metadata'
+import { parseByteRange } from './byte-range'
 import { describeBtFile, pickVideoIndices } from '@shared/utils/bt-files'
-
-const EXTRA_TRACKERS = [
-  'udp://tracker.opentrackr.org:1337/announce',
-  'udp://open.stealth.si:80/announce',
-  'udp://tracker.torrent.eu.org:451/announce',
-  'udp://exodus.desync.com:6969/announce',
-  'udp://tracker.dler.org:6969/announce',
-  'https://tracker.moeblog.cn:443/announce',
-  'http://tr.bangumi.moe:6969/announce'
-]
 
 const METADATA_TIMEOUT_MS = 35000
 
@@ -70,26 +60,7 @@ export function setBtStatusWindowGetter(getter: () => BrowserWindow | null): voi
 }
 
 export function getBtCacheRoot(): string {
-  let customDir = ''
-  try {
-    customDir = getSettingsBundle().tools.btCacheDir.trim()
-  } catch {
-    // 数据库尚未初始化时回退默认目录
-  }
-
-  if (customDir) {
-    try {
-      const resolved = path.resolve(customDir)
-      if (!existsSync(resolved)) {
-        mkdirSync(resolved, { recursive: true })
-      }
-      return resolved
-    } catch {
-      // 自定义目录不可写时回退默认目录
-    }
-  }
-
-  return resolveInstallSubdir('bt-cache')
+  return resolveBtRoot('btCacheDir')
 }
 
 const CACHE_NAMESPACE = 'kohaku-streams'
@@ -331,23 +302,6 @@ function stopStatusTimer(): void {
   }
 }
 
-function parseByteRange(header: string, size: number): { start: number; end: number } | null {
-  const match = /^bytes=(\d*)-(\d*)$/i.exec(header)
-  if (!match || size <= 0) return null
-
-  const [, first, last] = match
-  if (!first) {
-    // bytes=-N 表示文件末尾的 N 个字节。
-    const length = Number(last)
-    if (!length) return null
-    return { start: Math.max(0, size - length), end: size - 1 }
-  }
-
-  const start = Number(first)
-  const end = last ? Math.min(Number(last), size - 1) : size - 1
-  return start <= end ? { start, end } : null
-}
-
 function handleStreamHttpRequest(req: IncomingMessage, res: ServerResponse): void {
   const urlPath = (req.url ?? '').split('?')[0]
   const match = urlPath.match(/^\/bt\/([^/]+)\/(\d+)$/)
@@ -542,7 +496,7 @@ export async function startBtStream(
       verify: true,
       dht: true,
       tracker: true,
-      trackers: EXTRA_TRACKERS
+      trackers: ENGINE_TRACKERS
     })
   } catch (err) {
     removeSessionCache(path.dirname(cacheDir))
@@ -638,7 +592,9 @@ export async function selectBtStreamFile(fileIndex: number): Promise<BtStreamSta
   }
 }
 
-export async function stopBtStream(removeCache = false): Promise<void> {
+export async function stopBtStream(removeCache = false, sessionId?: string): Promise<void> {
+  // 切换目标后的异步清理只针对原会话，不能取消后续的种子请求。
+  if (sessionId !== undefined && activeSession?.sessionId !== sessionId) return
   cancelStreamRequest()
   await destroyActiveEngine(removeCache)
   broadcastStatus()

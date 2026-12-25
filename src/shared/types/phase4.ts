@@ -15,6 +15,7 @@ export interface RecentGameItem {
   title: string
   customName: string | null
   coverPath: string | null
+  bgPath: string | null
   isNsfw: boolean
   playStatus: GamePlayStatus
   totalPlaytimeSec: number
@@ -25,6 +26,8 @@ export interface RecentGameItem {
 export interface RecentAnimeItem {
   bangumiSubjectId: number
   subjectTitle: string | null
+  coverUrl: string | null
+  isNsfw: boolean
   episodeId: number
   episodeSort: number | null
   lastSourceId: string | null

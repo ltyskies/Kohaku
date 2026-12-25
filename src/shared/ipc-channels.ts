@@ -33,7 +33,6 @@ export const IPC_CHANNELS = {
 
   // Galgame 库与分组
   GAL_LIST_GAMES: 'gal:list-games',
-  GAL_GET_GAME: 'gal:get-game',
   GAL_INSPECT_IMPORT: 'gal:inspect-import',
   GAL_CREATE_GAME: 'gal:create-game',
   GAL_UPDATE_GAME: 'gal:update-game',
@@ -42,7 +41,6 @@ export const IPC_CHANNELS = {
 
   GAL_LIST_GROUPS: 'gal:list-groups',
   GAL_CREATE_GROUP: 'gal:create-group',
-  GAL_RENAME_GROUP: 'gal:rename-group',
   GAL_DELETE_GROUP: 'gal:delete-group',
   GAL_SET_GAME_GROUPS: 'gal:set-game-groups',
 
@@ -52,6 +50,7 @@ export const IPC_CHANNELS = {
 
   // Galgame 启动与时长监控
   GAL_LAUNCH_GAME: 'gal:launch-game',
+  GAL_EARLY_EXIT: 'gal:early-exit',
   GAL_GET_RUNNING: 'gal:get-running',
   GAL_LIST_SESSIONS: 'gal:list-sessions',
   GAL_RUNNING_CHANGED: 'gal:running-changed',
@@ -61,17 +60,17 @@ export const IPC_CHANNELS = {
   GAL_RESOLVE_SAVE_DIR: 'gal:resolve-save-dir',
   GAL_LIST_BACKUPS: 'gal:list-backups',
   GAL_CREATE_BACKUP: 'gal:create-backup',
+  GAL_PREVIEW_RESTORE: 'gal:preview-restore',
   GAL_RESTORE_BACKUP: 'gal:restore-backup',
   GAL_DELETE_BACKUP: 'gal:delete-backup',
 
-  // Bangumi 追番与进度同步
+  // Bangumi 账号与番剧收藏
   ANIME_BGM_LOGIN_WINDOW: 'anime:bgm-login-window',
   ANIME_BGM_GET_ME: 'anime:bgm-get-me',
   ANIME_BGM_LOGOUT: 'anime:bgm-logout',
   ANIME_BGM_COLLECTIONS: 'anime:bgm-collections',
   ANIME_BGM_SEARCH: 'anime:bgm-search',
   ANIME_BGM_SUBJECT_DETAIL: 'anime:bgm-subject-detail',
-  ANIME_BGM_UPDATE_EPISODE: 'anime:bgm-update-episode',
   ANIME_BGM_UPDATE_COLLECTION: 'anime:bgm-update-collection',
 
   // 追番外部规则订阅与数据源偏好
@@ -120,7 +119,7 @@ export const IPC_CHANNELS = {
   PLAYER_SAVE_PROGRESS: 'player:save-progress',
   PLAYER_LAUNCH_MPV: 'player:launch-mpv',
   PLAYER_STOP_MPV: 'player:stop-mpv',
-  PLAYER_GET_MPV_STATUS: 'player:get-mpv-status',
+  PLAYER_CHECK_MPV: 'player:check-mpv',
   PLAYER_MPV_STATUS_CHANGED: 'player:mpv-status-changed',
   PLAYER_PICK_LOCAL_VIDEO: 'player:pick-local-video',
 

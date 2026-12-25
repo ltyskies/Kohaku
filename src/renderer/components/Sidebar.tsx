@@ -75,7 +75,7 @@ export function Sidebar() {
     <aside
       className={cn(
         'relative z-10 flex h-full shrink-0 flex-col border-r border-[var(--glass-border)] bg-[rgba(var(--glass-surface-rgb),calc(var(--glass-alpha)*0.9))] backdrop-blur-xl transition-[width] duration-200',
-        collapsed ? 'w-[72px]' : 'w-[228px]'
+        collapsed ? 'w-[72px]' : 'w-[240px]'
       )}
     >
       {/* 品牌头部（可拖拽） */}
@@ -85,14 +85,14 @@ export function Sidebar() {
             src={appIcon}
             alt="Kohaku"
             draggable={false}
-            className="h-7 w-7 shrink-0 rounded-lg object-cover shadow-sm ring-1 ring-[var(--glass-border)]"
+            className="h-7 w-7 shrink-0 rounded-[var(--r-sm)] object-cover shadow-sm ring-1 ring-[var(--glass-border)]"
           />
           {!collapsed && (
             <div className="flex flex-col leading-tight">
               <span className="text-sm font-bold tracking-wider text-[var(--text-primary)]">
                 KOHAKU
               </span>
-              <span className="text-[10px] text-[var(--text-muted)]">
+              <span className="text-xs text-[var(--text-muted)]">
                 琥珀 · 二次元桌面
               </span>
             </div>
@@ -112,13 +112,19 @@ export function Sidebar() {
               title={collapsed ? item.label : undefined}
               onClick={() => setActivePage(item.id)}
               className={cn(
-                'group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all cursor-pointer',
+                'group relative flex h-10 items-center gap-3 rounded-[var(--r-sm)] px-3 text-sm font-medium transition-colors cursor-pointer',
                 collapsed && 'justify-center px-0',
                 active
-                  ? 'accent-pill shadow-sm'
+                  ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent-text)]'
                   : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
               )}
             >
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-2 bottom-2 left-0 w-[3px] rounded-r-full bg-[var(--accent-color)]"
+                />
+              )}
               <Icon className="h-[18px] w-[18px] shrink-0" />
               {!collapsed && <span className="truncate">{item.label}</span>}
             </button>
@@ -126,7 +132,7 @@ export function Sidebar() {
         })}
       </nav>
 
-      {/* 批量下载任务指示条（有任务时显示） */}
+      {/* 批量下载任务指示条（有任务时显示，无边框纯底色） */}
       {downloadTasks.length > 0 && (
         <div className="px-2.5 pb-2">
           {collapsed ? (
@@ -138,7 +144,7 @@ export function Sidebar() {
                   ? `下载中 (${activeDownloadCount}) · 点击查看`
                   : `下载任务 (${downloadTasks.length}) · 点击查看`
               }
-              className="ui-btn-secondary relative mx-auto flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl"
+              className="relative mx-auto flex h-10 w-10 cursor-pointer items-center justify-center rounded-[var(--r-sm)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             >
               <Download
                 className={cn(
@@ -147,7 +153,7 @@ export function Sidebar() {
                 )}
               />
               {activeDownloadCount > 0 && (
-                <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent-color)] px-1 text-[10px] font-bold text-[var(--accent-fg)]">
+                <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent-color)] px-1 text-xs font-bold text-[var(--accent-fg)]">
                   {activeDownloadCount}
                 </span>
               )}
@@ -156,11 +162,11 @@ export function Sidebar() {
             <button
               type="button"
               onClick={openDownloadManager}
-              className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-subtle)] p-2.5 text-left transition hover:border-[var(--accent-border)] hover:bg-[var(--surface-hover)]"
+              className="flex w-full cursor-pointer items-center gap-2.5 rounded-[var(--r-md)] bg-[var(--surface-subtle)] p-2.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
             >
               <div
                 className={cn(
-                  'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg',
+                  'flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--r-sm)]',
                   activeDownloadCount > 0
                     ? 'bg-[var(--accent-soft)] text-[var(--accent-color)]'
                     : 'bg-[var(--success-bg)] text-[var(--success-text)]'
@@ -169,12 +175,12 @@ export function Sidebar() {
                 <Download className="h-4 w-4" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-xs font-medium text-[var(--text-primary)]">
+                <div className="truncate text-[length:var(--fs-label)] font-medium text-[var(--text-primary)]">
                   {activeDownloadCount > 0
                     ? `正在下载 ${activeDownloadCount} 项`
                     : `下载完成 (${downloadTasks.length})`}
                 </div>
-                <div className="truncate text-[10px] text-[var(--text-muted)]">
+                <div className="truncate text-xs text-[var(--text-muted)]">
                   {activeDownloadCount > 0
                     ? speedText || '准备下载中 · 点击查看'
                     : '点击查看或打开目录'}
@@ -185,7 +191,7 @@ export function Sidebar() {
         </div>
       )}
 
-      {/* 最小化播放恢复条（仅在收起播放窗口时显示） */}
+      {/* 最小化播放恢复条（仅在收起播放窗口时显示，无边框纯底色） */}
       {showMiniPlayer && mediaTarget && (
         <div className="px-2.5 pb-2">
           {collapsed ? (
@@ -194,7 +200,7 @@ export function Sidebar() {
                 type="button"
                 onClick={restorePlayer}
                 title={`恢复播放：${mediaTarget.title}${mediaTarget.episodeTitle ? ` · ${mediaTarget.episodeTitle}` : ''}`}
-                className="accent-btn flex h-10 w-10 items-center justify-center rounded-xl shadow-sm cursor-pointer"
+                className="accent-btn flex h-10 w-10 items-center justify-center rounded-[var(--r-sm)] shadow-sm cursor-pointer"
               >
                 <Play className="h-4 w-4 fill-current" />
               </button>
@@ -202,7 +208,7 @@ export function Sidebar() {
                 type="button"
                 onClick={handleStopMiniPlayer}
                 title="停止播放"
-                className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="flex h-6 w-6 items-center justify-center rounded-[var(--r-sm)] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -218,20 +224,20 @@ export function Sidebar() {
                   restorePlayer()
                 }
               }}
-              className="group flex items-center gap-2.5 rounded-xl border border-[var(--glass-border-strong)] bg-[var(--accent-soft)] p-2.5 transition-all hover:border-[var(--accent-color)] cursor-pointer"
+              className="group flex items-center gap-2.5 rounded-[var(--r-md)] bg-[var(--surface-subtle)] p-2.5 transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
             >
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-color)] text-[var(--accent-fg)] shadow-sm">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--r-sm)] bg-[var(--accent-color)] text-[var(--accent-fg)] shadow-sm">
                 <Play className="h-3.5 w-3.5 fill-current" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="text-[10px] font-medium text-[var(--accent-color)]">
+                <div className="text-xs font-medium text-[var(--accent-text)]">
                   正在播放 · 点击返回
                 </div>
-                <div className="truncate text-xs font-medium text-[var(--text-primary)]">
+                <div className="truncate text-[length:var(--fs-label)] font-medium text-[var(--text-primary)]">
                   {mediaTarget.title}
                 </div>
                 {mediaTarget.episodeTitle && (
-                  <div className="truncate text-[10px] text-[var(--text-muted)]">
+                  <div className="truncate text-xs text-[var(--text-muted)]">
                     {mediaTarget.episodeTitle}
                   </div>
                 )}
@@ -240,7 +246,7 @@ export function Sidebar() {
                 type="button"
                 onClick={handleStopMiniPlayer}
                 title="停止并关闭播放"
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--r-sm)] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -256,13 +262,19 @@ export function Sidebar() {
           title={collapsed ? '设置' : undefined}
           onClick={() => setActivePage('settings')}
           className={cn(
-            'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all cursor-pointer',
+            'relative flex h-10 items-center gap-3 rounded-[var(--r-sm)] px-3 text-sm font-medium transition-colors cursor-pointer',
             collapsed && 'justify-center px-0',
             activePage === 'settings'
-              ? 'accent-pill shadow-sm'
+              ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent-text)]'
               : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
           )}
         >
+          {activePage === 'settings' && (
+            <span
+              aria-hidden="true"
+              className="absolute top-2 bottom-2 left-0 w-[3px] rounded-r-full bg-[var(--accent-color)]"
+            />
+          )}
           <Settings className="h-[18px] w-[18px] shrink-0" />
           {!collapsed && <span>设置</span>}
         </button>
@@ -283,7 +295,7 @@ export function Sidebar() {
                 surfacePreset: nextMode === 'light' ? 'pure-light' : 'slate-dark'
               })
             }}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-[var(--r-sm)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             {theme.mode === 'dark' ? (
               <Sun className="h-4 w-4" />
@@ -296,7 +308,7 @@ export function Sidebar() {
             type="button"
             title={collapsed ? '展开侧边栏' : '收起侧边栏'}
             onClick={() => void updateTheme({ sidebarCollapsed: !collapsed })}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-[var(--r-sm)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             {collapsed ? (
               <PanelLeftOpen className="h-4 w-4" />

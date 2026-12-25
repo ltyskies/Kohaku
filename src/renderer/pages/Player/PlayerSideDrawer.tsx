@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  ExternalLink,
   Film,
   FolderOpen,
   Keyboard,
@@ -19,9 +18,7 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
-  Square,
   Trash2,
-  Tv,
   X
 } from 'lucide-react'
 import type { DanmakuSettings } from '@renderer/stores/usePlayerStore'
@@ -35,7 +32,6 @@ import type {
   BtStreamStatus,
   DanmakuConfig,
   DandanEpisodeMatch,
-  MpvStatusEvent,
   PlayerMediaTarget
 } from '@shared/types'
 
@@ -78,12 +74,9 @@ interface PlayerSideDrawerProps {
   onSearchDanmaku: (query: string) => void
   onSelectDanmakuEpisode: (episodeId: number, forceRefresh?: boolean) => void
 
-  // 播放、缓存、MPV
+  // 播放与缓存
   btStatus: BtStreamStatus
-  mpvStatus: MpvStatusEvent
   markedWatched: boolean
-  onSwitchToMpv: () => Promise<void>
-  onStopMpv: () => Promise<void>
   onStopBtStream: (removeCache: boolean) => Promise<void>
   onCopyText: (text: string, label: string) => void
   onOpenFolder: (path: string) => void
@@ -103,18 +96,6 @@ function formatSize(bytes: number): string {
     return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
   }
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-function formatTime(sec: number): string {
-  if (!Number.isFinite(sec) || sec < 0) return '00:00'
-  const total = Math.floor(sec)
-  const h = Math.floor(total / 3600)
-  const m = Math.floor((total % 3600) / 60)
-  const s = total % 60
-  if (h > 0) {
-    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-  }
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
 const TABS: Array<{ id: PlayerDrawerTab; label: string; icon: typeof ListVideo }> = [
@@ -165,10 +146,7 @@ export function PlayerSideDrawer({
   onSearchDanmaku,
   onSelectDanmakuEpisode,
   btStatus,
-  mpvStatus,
   markedWatched,
-  onSwitchToMpv,
-  onStopMpv,
   onStopBtStream,
   onCopyText,
   onOpenFolder
@@ -354,7 +332,7 @@ export function PlayerSideDrawer({
         {activeTab === 'episodes' && (
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <div className="shrink-0 whitespace-nowrap text-xs font-semibold text-zinc-200">
+              <div className="shrink-0 whitespace-nowrap text-[length:var(--fs-label)] font-semibold text-zinc-200">
                 当前播放列表
                 {playlist.length > 0 && (
                   <span className="ml-1.5 text-zinc-400">({playlist.length} 集)</span>
@@ -363,7 +341,7 @@ export function PlayerSideDrawer({
               {mediaTarget?.channelName && (
                 <span
                   title={mediaTarget.channelName}
-                  className="min-w-0 max-w-[140px] truncate whitespace-nowrap rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] text-zinc-300"
+                  className="min-w-0 max-w-[140px] truncate whitespace-nowrap rounded-full bg-white/10 px-2.5 py-0.5 text-xs text-zinc-300"
                 >
                   {mediaTarget.channelName}
                 </span>
@@ -373,7 +351,7 @@ export function PlayerSideDrawer({
             {playlist.length > 0 ? (
               <div className="space-y-2">
                 {playlist.some((p) => p.btAutoResolve) && (
-                  <p className="text-[11px] leading-relaxed text-zinc-400">
+                  <p className="text-xs leading-relaxed text-zinc-400">
                     {preferredSubgroup
                       ? `切集将优先匹配「${preferredSubgroup}」，缺失时自动补搜其他可用片源`
                       : '点击任意剧集即可自动匹配并播放对应片源'}
@@ -415,15 +393,15 @@ export function PlayerSideDrawer({
                         type="button"
                         disabled={switchingPlaylistIndex !== null}
                         onClick={() => onSelectPlaylistItem(idx)}
-                        className={`group relative flex w-full flex-col overflow-hidden rounded-xl border text-left transition cursor-pointer disabled:opacity-60 ${
+                        className={`group relative flex w-full flex-col overflow-hidden rounded-[var(--r-md)] text-left transition cursor-pointer disabled:opacity-60 ${
                           isCurrent
-                            ? 'border-[var(--accent-color)] bg-[var(--accent-color)]/15 text-white'
-                            : 'border-white/[0.07] bg-white/[0.03] text-zinc-300 hover:border-white/20 hover:bg-white/[0.07]'
+                            ? 'bg-[var(--accent-color)]/15 ring-1 ring-[var(--accent-color)] text-white'
+                            : 'bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09]'
                         }`}
                       >
                         <div className="flex w-full items-center gap-2.5 px-3 py-2.5">
                           <div
-                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold ${
+                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--r-sm)] text-xs font-semibold ${
                               isCurrent
                                 ? 'bg-[var(--accent-color)] text-[var(--accent-fg)]'
                                 : item.watched
@@ -441,7 +419,7 @@ export function PlayerSideDrawer({
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
-                              <span className="truncate text-xs font-medium">
+                              <span className="truncate text-[length:var(--fs-label)] font-medium">
                                 {item.episodeTitle || item.title}
                               </span>
                               {item.watched && !isCurrent && (
@@ -454,25 +432,25 @@ export function PlayerSideDrawer({
                             {item.channelName &&
                               item.channelName !== mediaTarget?.channelName &&
                               !item.btAutoResolve && (
-                                <div className="mt-0.5 truncate text-[10px] text-zinc-400">
+                                <div className="mt-0.5 truncate text-xs text-zinc-400">
                                   {item.channelName}
                                 </div>
                               )}
                           </div>
                           {isCurrent ? (
-                            <span className="shrink-0 rounded-full bg-[var(--accent-color)]/25 px-2 py-0.5 text-[10px] font-medium text-[var(--accent-color)]">
+                            <span className="shrink-0 rounded-full bg-[var(--accent-color)]/25 px-2 py-0.5 text-xs font-medium text-[var(--accent-color)]">
                               播放中
                             </span>
                           ) : availability === 'preferred' ? (
-                            <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300">
+                            <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-300">
                               {inPackMatch ? '合集内' : '同组'}
                             </span>
                           ) : availability === 'available' ? (
-                            <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-zinc-300">
+                            <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-xs text-zinc-300">
                               可播
                             </span>
                           ) : availability === 'none' ? (
-                            <span className="shrink-0 text-[10px] text-zinc-500 group-hover:text-zinc-300">
+                            <span className="shrink-0 text-xs text-zinc-500 group-hover:text-zinc-300">
                               自动搜源
                             </span>
                           ) : null}
@@ -492,7 +470,7 @@ export function PlayerSideDrawer({
               </div>
             ) : btStatus.active && btVideoFiles.length > 1 ? (
               <div className="space-y-1.5">
-                <p className="text-[11px] text-zinc-400">
+                <p className="text-xs text-zinc-400">
                   当前合集包包含 {btVideoFiles.length} 个视频，点击可切换：
                 </p>
                 {btVideoFiles.map((f) => {
@@ -502,21 +480,21 @@ export function PlayerSideDrawer({
                       key={f.index}
                       type="button"
                       onClick={() => onSelectBtFile(f.index)}
-                      className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition cursor-pointer ${
+                      className={`flex w-full items-center gap-2.5 rounded-[var(--r-md)] px-3 py-2.5 text-left transition cursor-pointer ${
                         isCurrent
-                          ? 'border-[var(--accent-color)] bg-[var(--accent-color)]/15 text-white'
-                          : 'border-white/[0.07] bg-white/[0.03] text-zinc-300 hover:border-white/20 hover:bg-white/[0.07]'
+                          ? 'bg-[var(--accent-color)]/15 ring-1 ring-[var(--accent-color)] text-white'
+                          : 'bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09]'
                       }`}
                     >
                       <Film className="h-4 w-4 shrink-0 text-zinc-400" />
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-medium">{f.name}</div>
-                        <div className="mt-0.5 text-[10px] text-zinc-400">
+                        <div className="truncate text-[length:var(--fs-label)] font-medium">{f.name}</div>
+                        <div className="mt-0.5 text-xs text-zinc-400">
                           {formatSize(f.length)}
                         </div>
                       </div>
                       {isCurrent && (
-                        <span className="shrink-0 text-[10px] text-[var(--accent-color)]">
+                        <span className="shrink-0 text-xs text-[var(--accent-color)]">
                           当前
                         </span>
                       )}
@@ -525,17 +503,17 @@ export function PlayerSideDrawer({
                 })}
               </div>
             ) : (
-              <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 text-center">
+              <div className="rounded-[var(--r-md)] bg-white/[0.04] p-5 text-center">
                 <ListVideo className="mx-auto mb-2 h-6 w-6 text-zinc-500" />
-                <p className="text-xs text-zinc-300">当前为单个视频，暂无分集列表</p>
-                <p className="mt-1 text-[11px] text-zinc-500">
+                <p className="text-sm text-zinc-300">当前为单个视频，暂无分集列表</p>
+                <p className="mt-1 text-xs text-zinc-500">
                   从番剧详情或本地文件夹打开时，会自动收录同部番剧的全部剧集。
                 </p>
                 <div className="mt-4 flex justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => void onPickLocalVideo()}
-                    className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs text-zinc-200 transition hover:bg-white/10 cursor-pointer"
+                    className="flex items-center gap-1.5 rounded-[var(--r-sm)] border border-white/15 bg-white/[0.06] px-3 py-1.5 text-[length:var(--fs-label)] text-zinc-200 transition hover:bg-white/10 cursor-pointer"
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
                     打开本地视频
@@ -543,7 +521,7 @@ export function PlayerSideDrawer({
                   <button
                     type="button"
                     onClick={() => onTabChange('sources')}
-                    className="flex items-center gap-1.5 rounded-lg bg-[var(--accent-color)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)] transition hover:brightness-110 cursor-pointer"
+                    className="flex items-center gap-1.5 rounded-[var(--r-sm)] bg-[var(--accent-color)] px-3 py-1.5 text-[length:var(--fs-label)] font-medium text-[var(--accent-fg)] transition hover:brightness-110 cursor-pointer"
                   >
                     <Layers className="h-3.5 w-3.5" />
                     去搜片源
@@ -559,10 +537,10 @@ export function PlayerSideDrawer({
           <div className="space-y-4">
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-zinc-200">
+                <span className="shrink-0 whitespace-nowrap text-[length:var(--fs-label)] font-semibold text-zinc-200">
                   切换字幕组片源
                 </span>
-                <span className="min-w-0 truncate text-[11px] text-zinc-400">
+                <span className="min-w-0 truncate text-xs text-zinc-400">
                   切换后自动续播当前进度
                 </span>
               </div>
@@ -576,13 +554,13 @@ export function PlayerSideDrawer({
                     if (e.key === 'Enter') void runSourceSearch()
                   }}
                   placeholder="输入番剧名搜索片源..."
-                  className="min-w-0 flex-1 rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-[var(--accent-color)]"
+                  className="min-w-0 flex-1 rounded-[var(--r-sm)] border border-white/15 bg-white/[0.06] px-3 py-1.5 text-[length:var(--fs-label)] text-white placeholder-zinc-500 outline-none focus:border-[var(--accent-color)]"
                 />
                 <button
                   type="button"
                   disabled={sourceLoading}
                   onClick={() => void runSourceSearch()}
-                  className="flex shrink-0 items-center justify-center rounded-lg bg-[var(--accent-color)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)] transition hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                  className="flex shrink-0 items-center justify-center rounded-[var(--r-sm)] bg-[var(--accent-color)] px-3 py-1.5 text-[length:var(--fs-label)] font-medium text-[var(--accent-fg)] transition hover:brightness-110 disabled:opacity-50 cursor-pointer"
                 >
                   {sourceLoading ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -601,7 +579,7 @@ export function PlayerSideDrawer({
                       setOnlyCurrentEp((prev) => !prev)
                       setSelectedSubgroup('ALL')
                     }}
-                    className={`rounded-full border px-2.5 py-0.5 text-[11px] transition cursor-pointer ${
+                    className={`rounded-full border px-2.5 py-0.5 text-xs transition cursor-pointer ${
                       onlyCurrentEp
                         ? 'border-[var(--accent-color)] bg-[var(--accent-color)]/20 text-white'
                         : 'border-white/10 bg-white/[0.04] text-zinc-400 hover:text-zinc-200'
@@ -613,7 +591,7 @@ export function PlayerSideDrawer({
                 <button
                   type="button"
                   onClick={() => setMp4Only((v) => !v)}
-                  className={`rounded-full border px-2.5 py-0.5 text-[11px] transition cursor-pointer ${
+                  className={`rounded-full border px-2.5 py-0.5 text-xs transition cursor-pointer ${
                     mp4Only
                       ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
                       : 'border-white/10 bg-white/[0.04] text-zinc-400 hover:text-zinc-200'
@@ -628,7 +606,7 @@ export function PlayerSideDrawer({
                   <button
                     type="button"
                     onClick={() => setSelectedSubgroup('ALL')}
-                    className={`rounded-md px-2 py-0.5 text-[11px] transition cursor-pointer ${
+                    className={`rounded-[var(--r-sm)] px-2 py-0.5 text-xs transition cursor-pointer ${
                       selectedSubgroup === 'ALL'
                         ? 'bg-white/20 text-white'
                         : 'bg-white/[0.05] text-zinc-400 hover:text-zinc-200'
@@ -641,7 +619,7 @@ export function PlayerSideDrawer({
                       key={sg}
                       type="button"
                       onClick={() => setSelectedSubgroup(sg)}
-                      className={`max-w-[130px] truncate rounded-md px-2 py-0.5 text-[11px] transition cursor-pointer ${
+                      className={`max-w-[130px] truncate rounded-[var(--r-sm)] px-2 py-0.5 text-xs transition cursor-pointer ${
                         selectedSubgroup === sg
                           ? 'bg-[var(--accent-color)] text-[var(--accent-fg)]'
                           : 'bg-white/[0.05] text-zinc-400 hover:text-zinc-200'
@@ -656,12 +634,12 @@ export function PlayerSideDrawer({
 
             {/* 搜索结果列表 */}
             {sourceLoading ? (
-              <div className="flex flex-col items-center justify-center gap-2 py-10 text-xs text-zinc-400">
+              <div className="flex flex-col items-center justify-center gap-2 py-10 text-sm text-zinc-400">
                 <Loader2 className="h-5 w-5 animate-spin text-[var(--accent-color)]" />
                 正在搜寻可用字幕组片源...
               </div>
             ) : filteredSourceItems.length === 0 ? (
-              <div className="space-y-2.5 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-7 text-center text-xs text-zinc-400">
+              <div className="space-y-2.5 rounded-[var(--r-md)] bg-white/[0.04] px-4 py-7 text-center text-[length:var(--fs-label)] text-zinc-400">
                 <p>
                   {sourceSearched
                     ? onlyCurrentEp && currentEpSort !== null && sourceItems.length > 0
@@ -676,7 +654,7 @@ export function PlayerSideDrawer({
                       setOnlyCurrentEp(false)
                       setSelectedSubgroup('ALL')
                     }}
-                    className="rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-[11px] text-zinc-200 transition hover:bg-white/10 cursor-pointer"
+                    className="rounded-[var(--r-sm)] border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs text-zinc-200 transition hover:bg-white/10 cursor-pointer"
                   >
                     查看全部剧集片源 ({sourceItems.length})
                   </button>
@@ -692,12 +670,12 @@ export function PlayerSideDrawer({
                       type="button"
                       disabled={switchingSourceId !== null}
                       onClick={() => void onSwitchBtSource(item)}
-                      className="w-full rounded-xl border border-white/[0.08] bg-white/[0.03] p-3 text-left transition hover:border-[var(--accent-color)]/70 hover:bg-white/[0.07] disabled:opacity-50 cursor-pointer"
+                      className="w-full rounded-[var(--r-md)] bg-white/[0.04] p-3 text-left transition hover:bg-white/[0.09] disabled:opacity-50 cursor-pointer"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div
                           title={item.title}
-                          className="line-clamp-2 min-w-0 flex-1 text-xs font-medium leading-relaxed text-zinc-100"
+                          className="line-clamp-2 min-w-0 flex-1 text-[length:var(--fs-label)] font-medium leading-relaxed text-zinc-100"
                         >
                           {item.title}
                         </div>
@@ -705,19 +683,19 @@ export function PlayerSideDrawer({
                           <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent-color)]" />
                         )}
                       </div>
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
                         {item.subgroup && (
-                          <span className="rounded bg-white/10 px-1.5 py-0.5 text-zinc-200">
+                          <span className="rounded-[var(--r-sm)] bg-white/10 px-1.5 py-0.5 text-zinc-200">
                             {item.subgroup}
                           </span>
                         )}
                         {item.resolution && (
-                          <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-sky-200">
+                          <span className="rounded-[var(--r-sm)] bg-sky-500/20 px-1.5 py-0.5 text-sky-200">
                             {item.resolution}
                           </span>
                         )}
                         {item.formatHint === 'mp4' && (
-                          <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-emerald-200">
+                          <span className="rounded-[var(--r-sm)] bg-emerald-500/20 px-1.5 py-0.5 text-emerald-200">
                             MP4 推荐
                           </span>
                         )}
@@ -821,10 +799,10 @@ export function PlayerSideDrawer({
         {activeTab === 'danmaku' && (
           <div className="space-y-5">
             {/* 开关 + 状态 */}
-            <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5">
+            <div className="flex items-center justify-between rounded-[var(--r-md)] bg-white/[0.04] px-3.5 py-2.5">
               <div>
-                <div className="text-xs font-medium text-white">弹幕显示</div>
-                <div className="mt-0.5 text-[11px] text-zinc-400">
+                <div className="text-[length:var(--fs-label)] font-medium text-white">弹幕显示</div>
+                <div className="mt-0.5 text-xs text-zinc-400">
                   {danmakuCount > 0
                     ? `已加载 ${danmakuCount} 条${danmakuFromCache ? ' · 已缓存' : ''}`
                     : danmakuConfig.autoMatch
@@ -838,7 +816,7 @@ export function PlayerSideDrawer({
                     type="button"
                     onClick={() => onSelectDanmakuEpisode(selectedDanmakuEpId, true)}
                     title="刷新弹幕"
-                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 text-zinc-300 transition hover:bg-white/10 cursor-pointer"
+                    className="flex h-7 w-7 items-center justify-center rounded-[var(--r-sm)] border border-white/10 text-zinc-300 transition hover:bg-white/10 cursor-pointer"
                   >
                     <RefreshCw
                       className={`h-3.5 w-3.5 ${danmakuLoading ? 'animate-spin' : ''}`}
@@ -864,10 +842,10 @@ export function PlayerSideDrawer({
             </div>
 
             {/* 弹幕时间轴微调 */}
-            <div className="space-y-2 rounded-xl border border-white/10 bg-white/[0.03] p-3">
-              <div className="flex items-center justify-between text-xs">
+            <div className="space-y-2 rounded-[var(--r-md)] bg-white/[0.04] p-3">
+              <div className="flex items-center justify-between text-[length:var(--fs-label)]">
                 <span className="font-medium text-zinc-200">时间轴微调</span>
-                <span className="font-mono text-[11px] text-[var(--accent-color)]">
+                <span className="font-mono text-xs text-[var(--accent-color)]">
                   {danmakuSettings.timeOffsetSec > 0
                     ? `+${danmakuSettings.timeOffsetSec.toFixed(1)} 秒`
                     : `${danmakuSettings.timeOffsetSec.toFixed(1)} 秒`}
@@ -889,7 +867,7 @@ export function PlayerSideDrawer({
                         onUpdateDanmakuSettings({ timeOffsetSec: next })
                       }
                     }}
-                    className="flex items-center justify-center rounded-lg border border-white/10 bg-white/[0.05] py-1 text-[11px] text-zinc-200 transition hover:bg-white/10 cursor-pointer"
+                    className="flex items-center justify-center rounded-[var(--r-sm)] border border-white/10 bg-white/[0.05] py-1 text-xs text-zinc-200 transition hover:bg-white/10 cursor-pointer"
                   >
                     {delta === 0 ? (
                       <RotateCcw className="h-3 w-3" />
@@ -912,7 +890,7 @@ export function PlayerSideDrawer({
                 }
                 className="w-full accent-[var(--accent-color)]"
               />
-              <p className="text-[10px] text-zinc-500">
+              <p className="text-xs text-zinc-500">
                 弹幕偏早往右调（+），弹幕偏晚往左调（-）
               </p>
             </div>
@@ -1029,8 +1007,8 @@ export function PlayerSideDrawer({
             {/* 切换本集弹幕 */}
             <div className="space-y-2.5">
               <div>
-                <div className="text-xs font-medium text-zinc-300">切换本集弹幕</div>
-                <p className="mt-0.5 text-[11px] text-zinc-500">
+                <div className="text-[length:var(--fs-label)] font-medium text-zinc-300">切换本集弹幕</div>
+                <p className="mt-0.5 text-xs text-zinc-500">
                   自动匹配不准时，可为当前这一集手动重新选择
                 </p>
               </div>
@@ -1043,13 +1021,13 @@ export function PlayerSideDrawer({
                     if (e.key === 'Enter') onSearchDanmaku(danmakuSearchText)
                   }}
                   placeholder="输入番剧名搜索本集弹幕..."
-                  className="min-w-0 flex-1 rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-[var(--accent-color)]"
+                  className="min-w-0 flex-1 rounded-[var(--r-sm)] border border-white/15 bg-white/[0.06] px-3 py-1.5 text-[length:var(--fs-label)] text-white placeholder-zinc-500 outline-none focus:border-[var(--accent-color)]"
                 />
                 <button
                   type="button"
                   disabled={danmakuLoading}
                   onClick={() => onSearchDanmaku(danmakuSearchText)}
-                  className="shrink-0 whitespace-nowrap rounded-lg bg-[var(--accent-color)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)] disabled:opacity-50 cursor-pointer"
+                  className="shrink-0 whitespace-nowrap rounded-[var(--r-sm)] bg-[var(--accent-color)] px-3 py-1.5 text-[length:var(--fs-label)] font-medium text-[var(--accent-fg)] disabled:opacity-50 cursor-pointer"
                 >
                   {danmakuLoading ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1066,14 +1044,14 @@ export function PlayerSideDrawer({
                       key={m.episodeId}
                       type="button"
                       onClick={() => onSelectDanmakuEpisode(m.episodeId)}
-                      className={`w-full rounded-lg border px-3 py-2 text-left text-xs transition cursor-pointer ${
+                      className={`w-full rounded-[var(--r-sm)] px-3 py-2 text-left text-[length:var(--fs-label)] transition cursor-pointer ${
                         selectedDanmakuEpId === m.episodeId
-                          ? 'border-[var(--accent-color)] bg-[var(--accent-color)]/20 text-white'
-                          : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]'
+                          ? 'bg-[var(--accent-color)]/20 ring-1 ring-[var(--accent-color)] text-white'
+                          : 'bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
                       }`}
                     >
                       <div className="truncate font-medium">{m.animeTitle}</div>
-                      <div className="mt-0.5 truncate text-[11px] text-zinc-400">
+                      <div className="mt-0.5 truncate text-xs text-zinc-400">
                         {m.episodeTitle}
                       </div>
                     </button>
@@ -1083,12 +1061,12 @@ export function PlayerSideDrawer({
             </div>
 
             {/* 弹幕库与屏蔽设置跳转 */}
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-3">
+            <div className="flex items-center justify-between gap-3 rounded-[var(--r-md)] bg-white/[0.04] px-3.5 py-3">
               <div className="min-w-0 flex-1">
-                <div className="text-xs font-medium text-zinc-200">弹幕库与屏蔽词</div>
+                <div className="text-[length:var(--fs-label)] font-medium text-zinc-200">弹幕库与屏蔽词</div>
                 <div
                   title={danmakuSummary}
-                  className="mt-0.5 truncate text-[11px] text-zinc-400"
+                  className="mt-0.5 truncate text-xs text-zinc-400"
                 >
                   {danmakuSummary}
                 </div>
@@ -1096,7 +1074,7 @@ export function PlayerSideDrawer({
               <button
                 type="button"
                 onClick={onOpenDanmakuSettings}
-                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/15 bg-white/[0.07] px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-white/15 cursor-pointer"
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[var(--r-sm)] border border-white/15 bg-white/[0.07] px-2.5 py-1.5 text-[length:var(--fs-label)] text-zinc-200 transition hover:bg-white/15 cursor-pointer"
               >
                 <Settings className="h-3.5 w-3.5 shrink-0" />
                 <span>前往设置</span>
@@ -1109,21 +1087,21 @@ export function PlayerSideDrawer({
         {activeTab === 'playback' && (
           <div className="space-y-4">
             {/* 本地观看进度记录 */}
-            <div className="space-y-2.5 rounded-xl border border-white/10 bg-white/[0.04] p-3.5">
+            <div className="space-y-2.5 rounded-[var(--r-md)] bg-white/[0.04] p-3.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-white">本地观看进度</span>
+                <span className="text-[length:var(--fs-label)] font-semibold text-white">本地观看进度</span>
                 {markedWatched && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-xs font-medium text-emerald-300">
                     <CheckCircle2 className="h-3 w-3" /> 本集已看完
                   </span>
                 )}
               </div>
               {mediaTarget?.bangumiSubjectId && mediaTarget?.episodeId ? (
-                <p className="text-[11px] leading-relaxed text-zinc-400">
+                <p className="text-xs leading-relaxed text-zinc-400">
                   已开启本地断点续播与集数统计，播放进度会自动保存在本机，下次进入番剧详情可直接从当前集数与进度继续观看。
                 </p>
               ) : (
-                <p className="text-[11px] text-zinc-500">
+                <p className="text-xs text-zinc-500">
                   当前为独立视频文件；从番剧详情页打开剧集时，将自动在本地记录集数与观看进度。
                 </p>
               )}
@@ -1131,10 +1109,10 @@ export function PlayerSideDrawer({
 
             {/* 在线片源缓存与传输状态 */}
             {btStatus.active && (
-              <div className="space-y-3 rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3.5">
-                <div className="flex items-center justify-between text-xs">
+              <div className="space-y-3 rounded-[var(--r-md)] bg-emerald-500/10 p-3.5">
+                <div className="flex items-center justify-between text-[length:var(--fs-label)]">
                   <span className="font-semibold text-emerald-200">在线片源缓冲</span>
-                  <span className="text-[11px] text-emerald-300">
+                  <span className="text-xs text-emerald-300">
                     {btStatus.state === 'fetching_metadata'
                       ? '正在读取资源'
                       : btStatus.state === 'ready'
@@ -1146,20 +1124,20 @@ export function PlayerSideDrawer({
                 </div>
 
                 {btStatus.fileName && (
-                  <div className="truncate text-[11px] text-zinc-200">
+                  <div className="truncate text-xs text-zinc-200">
                     {btStatus.fileName}
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-2 text-[11px] text-zinc-300">
-                  <div className="rounded-lg bg-black/25 px-2.5 py-1.5">
-                    <div className="text-[10px] text-zinc-400">下载速度</div>
+                <div className="grid grid-cols-2 gap-2 text-xs text-zinc-300">
+                  <div className="rounded-[var(--r-sm)] bg-black/25 px-2.5 py-1.5">
+                    <div className="text-xs text-zinc-400">下载速度</div>
                     <div className="mt-0.5 font-medium text-emerald-300">
                       {formatSpeed(btStatus.downloadSpeedBytesPerSec)}
                     </div>
                   </div>
-                  <div className="rounded-lg bg-black/25 px-2.5 py-1.5">
-                    <div className="text-[10px] text-zinc-400">连接人数</div>
+                  <div className="rounded-[var(--r-sm)] bg-black/25 px-2.5 py-1.5">
+                    <div className="text-xs text-zinc-400">连接人数</div>
                     <div className="mt-0.5 font-medium text-white">
                       {btStatus.peers} 人
                     </div>
@@ -1167,7 +1145,7 @@ export function PlayerSideDrawer({
                 </div>
 
                 <div>
-                  <div className="mb-1 flex justify-between text-[11px] text-zinc-300">
+                  <div className="mb-1 flex justify-between text-xs text-zinc-300">
                     <span>已缓冲</span>
                     <span>
                       {formatSize(btStatus.downloadedBytes)} /{' '}
@@ -1190,7 +1168,7 @@ export function PlayerSideDrawer({
                     <button
                       type="button"
                       onClick={() => onCopyText(btStatus.magnetUrl!, '已复制磁力链接')}
-                      className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-[11px] text-zinc-200 hover:bg-white/10 cursor-pointer"
+                      className="flex flex-1 items-center justify-center gap-1 rounded-[var(--r-sm)] border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-white/10 cursor-pointer"
                     >
                       <Copy className="h-3 w-3" /> 复制磁力
                     </button>
@@ -1199,7 +1177,7 @@ export function PlayerSideDrawer({
                     <button
                       type="button"
                       onClick={() => onOpenFolder(btStatus.cacheDir!)}
-                      className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-[11px] text-zinc-200 hover:bg-white/10 cursor-pointer"
+                      className="flex flex-1 items-center justify-center gap-1 rounded-[var(--r-sm)] border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-white/10 cursor-pointer"
                     >
                       <FolderOpen className="h-3 w-3" /> 缓存目录
                     </button>
@@ -1209,64 +1187,27 @@ export function PlayerSideDrawer({
                 <button
                   type="button"
                   onClick={() => void onStopBtStream(true)}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-400/35 bg-rose-500/15 px-3 py-1.5 text-xs text-rose-200 transition hover:bg-rose-500/25 cursor-pointer"
+                  className="flex w-full items-center justify-center gap-1.5 rounded-[var(--r-sm)] border border-rose-400/35 bg-rose-500/15 px-3 py-1.5 text-[length:var(--fs-label)] text-rose-200 transition hover:bg-rose-500/25 cursor-pointer"
                 >
                   <Trash2 className="h-3.5 w-3.5" /> 停止并清理视频缓存
                 </button>
               </div>
             )}
 
-            {/* 外部播放器 (MPV) */}
-            <div className="space-y-2.5 rounded-xl border border-white/10 bg-white/[0.04] p-3.5">
-              <div className="text-xs font-semibold text-white">外部播放器</div>
-              <p className="text-[11px] leading-relaxed text-zinc-400">
-                遇到特殊高画质视频无法播放时，可一键移交本地 MPV 播放器继续观看，仍支持自动记录进度。
-              </p>
-
-              {mpvStatus.running ? (
-                <div className="space-y-2 rounded-lg border border-[var(--accent-color)]/40 bg-[var(--accent-color)]/15 p-2.5 text-xs">
-                  <div className="flex items-center gap-1.5 font-medium text-white">
-                    <Tv className="h-3.5 w-3.5 text-[var(--accent-color)]" />
-                    <span className="truncate">{mpvStatus.title || '外部播放器运行中'}</span>
-                  </div>
-                  <div className="text-[11px] text-zinc-300">
-                    实时进度：{formatTime(mpvStatus.positionSec)} /{' '}
-                    {formatTime(mpvStatus.durationSec)}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void onStopMpv()}
-                    className="flex w-full items-center justify-center gap-1 rounded-lg border border-rose-400/40 bg-rose-500/20 py-1.5 text-xs text-rose-200 hover:bg-rose-500/30 cursor-pointer"
-                  >
-                    <Square className="h-3 w-3" /> 结束外部播放
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={!mediaTarget}
-                  onClick={() => void onSwitchToMpv()}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.07] px-3 py-2 text-xs font-medium text-white transition hover:bg-white/15 disabled:opacity-40 cursor-pointer"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" /> 用外部播放器打开
-                </button>
-              )}
-            </div>
-
             {/* 快捷键说明 */}
-            <div className="space-y-2 rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+            <div className="space-y-2 rounded-[var(--r-md)] bg-white/[0.04] p-3.5">
+              <div className="flex items-center gap-1.5 text-[length:var(--fs-label)] font-semibold text-zinc-200">
                 <Keyboard className="h-3.5 w-3.5 text-zinc-400" />
                 常用快捷键
               </div>
-              <div className="grid grid-cols-1 gap-1.5 text-[11px]">
+              <div className="grid grid-cols-1 gap-1.5 text-xs">
                 {SHORTCUTS.map(([key, desc]) => (
                   <div
                     key={key}
-                    className="flex items-center justify-between rounded-md bg-white/[0.03] px-2.5 py-1"
+                    className="flex items-center justify-between rounded-[var(--r-sm)] bg-white/[0.04] px-2.5 py-1"
                   >
                     <span className="text-zinc-400">{desc}</span>
-                    <kbd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-zinc-200">
+                    <kbd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-xs text-zinc-200">
                       {key}
                     </kbd>
                   </div>

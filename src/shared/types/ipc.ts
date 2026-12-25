@@ -9,7 +9,6 @@ import type {
   BgmAnimeSubject,
   BgmCollectionItem,
   BgmCollectionType,
-  BgmEpisodeStatus,
   BgmLoginResult,
   BgmSubjectDetail,
   BgmUserProfile,
@@ -43,6 +42,7 @@ import type {
   InspectImportResult,
   MetadataSearchResult,
   MetadataSource,
+  RestoreBackupPlan,
   RestoreBackupResult,
   RunningGameState,
   SaveDirCheckResult
@@ -160,7 +160,6 @@ export interface KohakuApi {
   }
   galgame: {
     listGames: () => Promise<GameRecord[]>
-    getGame: (gameId: string) => Promise<GameRecord | null>
     inspectImport: (targetPath: string) => Promise<InspectImportResult>
     createGame: (input: GameCreateInput) => Promise<GameRecord>
     updateGame: (gameId: string, patch: GameUpdateInput) => Promise<GameRecord>
@@ -169,7 +168,6 @@ export interface KohakuApi {
 
     listGroups: () => Promise<GameGroup[]>
     createGroup: (name: string) => Promise<GameGroup>
-    renameGroup: (groupId: string, name: string) => Promise<GameGroup>
     deleteGroup: (groupId: string) => Promise<void>
     setGameGroups: (gameId: string, groupIds: string[]) => Promise<GameRecord>
 
@@ -180,6 +178,7 @@ export interface KohakuApi {
     applyMetadata: (input: ApplyMetadataInput) => Promise<GameRecord>
 
     launchGame: (gameId: string) => Promise<RunningGameState>
+    onEarlyExit: (callback: (title: string) => void) => () => void
     getRunning: () => Promise<RunningGameState[]>
     listSessions: (gameId: string) => Promise<GameSession[]>
     onRunningChanged: (callback: (running: RunningGameState[]) => void) => () => void
@@ -188,7 +187,8 @@ export interface KohakuApi {
     resolveSaveDir: (rawPath: string) => Promise<SaveDirCheckResult>
     listBackups: (gameId: string) => Promise<GameBackup[]>
     createBackup: (gameId: string, note?: string) => Promise<GameBackup>
-    restoreBackup: (gameId: string, backupId: string) => Promise<RestoreBackupResult>
+    previewRestore: (gameId: string, backupId: string) => Promise<RestoreBackupPlan>
+    restoreBackup: (gameId: string, plan: RestoreBackupPlan) => Promise<RestoreBackupResult>
     deleteBackup: (backupId: string) => Promise<void>
   }
   anime: {
@@ -198,10 +198,6 @@ export interface KohakuApi {
     getBgmCollections: (type?: BgmCollectionType) => Promise<BgmCollectionItem[]>
     searchBgmAnime: (keyword: string, limit?: number) => Promise<BgmAnimeSubject[]>
     getBgmSubjectDetail: (subjectId: number) => Promise<BgmSubjectDetail>
-    updateBgmEpisodeStatus: (
-      episodeId: number,
-      status: BgmEpisodeStatus
-    ) => Promise<void>
     updateBgmCollectionType: (
       subjectId: number,
       type: BgmCollectionType
@@ -228,7 +224,7 @@ export interface KohakuApi {
     searchBtResources: (input: BtSearchInput) => Promise<BtSearchResult>
     startBtStream: (input: BtStreamStartInput) => Promise<BtStreamStartResult>
     selectBtStreamFile: (fileIndex: number) => Promise<BtStreamStartResult>
-    stopBtStream: (removeCache?: boolean) => Promise<void>
+    stopBtStream: (removeCache?: boolean, sessionId?: string) => Promise<void>
     getBtStreamStatus: () => Promise<BtStreamStatus>
     getBtCacheStats: () => Promise<BtCacheStats>
     clearBtCache: () => Promise<{ cleared: boolean; freedBytes: number }>
@@ -263,9 +259,9 @@ export interface KohakuApi {
     saveWatchProgress: (
       input: SaveWatchProgressInput
     ) => Promise<SaveWatchProgressResult>
-    launchMpv: (input: MpvLaunchInput) => Promise<MpvStatusEvent>
-    stopMpv: () => Promise<void>
-    getMpvStatus: () => Promise<MpvStatusEvent>
+    launchMpv: (input: MpvLaunchInput) => Promise<void>
+    stopMpv: (requestId: string) => Promise<void>
+    checkMpv: () => Promise<boolean>
     onMpvStatusChanged: (callback: (status: MpvStatusEvent) => void) => () => void
     pickLocalVideo: () => Promise<PickedLocalVideo | null>
   }

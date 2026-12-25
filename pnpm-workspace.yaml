@@ -1,0 +1,7 @@
+allowBuilds:
+  # 由项目 postinstall 按 Electron 的 ABI 构建，跳过宿主 Node.js 的安装脚本。
+  better-sqlite3: false
+  electron: true
+  # Windows 安装包使用 NSIS，无需为 Squirrel 复制 7-Zip。
+  electron-winstaller: false
+  esbuild: true

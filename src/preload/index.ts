@@ -7,7 +7,6 @@ import type {
   ApplyMetadataInput,
   AppSettingsBundle,
   BgmCollectionType,
-  BgmEpisodeStatus,
   BtDownloadEnqueueItem,
   BtDownloadTask,
   BtSearchInput,
@@ -89,7 +88,6 @@ const api: KohakuApi = {
   },
   galgame: {
     listGames: () => ipcRenderer.invoke(IPC_CHANNELS.GAL_LIST_GAMES),
-    getGame: (gameId: string) => ipcRenderer.invoke(IPC_CHANNELS.GAL_GET_GAME, gameId),
     inspectImport: (targetPath: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.GAL_INSPECT_IMPORT, targetPath),
     createGame: (input: GameCreateInput) =>
@@ -104,8 +102,6 @@ const api: KohakuApi = {
     listGroups: () => ipcRenderer.invoke(IPC_CHANNELS.GAL_LIST_GROUPS),
     createGroup: (name: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.GAL_CREATE_GROUP, name),
-    renameGroup: (groupId: string, name: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.GAL_RENAME_GROUP, groupId, name),
     deleteGroup: (groupId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.GAL_DELETE_GROUP, groupId),
     setGameGroups: (gameId: string, groupIds: string[]) =>
@@ -118,6 +114,11 @@ const api: KohakuApi = {
 
     launchGame: (gameId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.GAL_LAUNCH_GAME, gameId),
+    onEarlyExit: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, title: string) => callback(title)
+      ipcRenderer.on(IPC_CHANNELS.GAL_EARLY_EXIT, listener)
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.GAL_EARLY_EXIT, listener)
+    },
     getRunning: () => ipcRenderer.invoke(IPC_CHANNELS.GAL_GET_RUNNING),
     listSessions: (gameId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.GAL_LIST_SESSIONS, gameId),
@@ -146,8 +147,10 @@ const api: KohakuApi = {
       ipcRenderer.invoke(IPC_CHANNELS.GAL_LIST_BACKUPS, gameId),
     createBackup: (gameId: string, note?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.GAL_CREATE_BACKUP, gameId, note),
-    restoreBackup: (gameId: string, backupId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.GAL_RESTORE_BACKUP, gameId, backupId),
+    previewRestore: (gameId, backupId) =>
+      ipcRenderer.invoke(IPC_CHANNELS.GAL_PREVIEW_RESTORE, gameId, backupId),
+    restoreBackup: (gameId, plan) =>
+      ipcRenderer.invoke(IPC_CHANNELS.GAL_RESTORE_BACKUP, gameId, plan),
     deleteBackup: (backupId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.GAL_DELETE_BACKUP, backupId)
   },
@@ -161,8 +164,6 @@ const api: KohakuApi = {
       ipcRenderer.invoke(IPC_CHANNELS.ANIME_BGM_SEARCH, keyword, limit),
     getBgmSubjectDetail: (subjectId: number) =>
       ipcRenderer.invoke(IPC_CHANNELS.ANIME_BGM_SUBJECT_DETAIL, subjectId),
-    updateBgmEpisodeStatus: (episodeId: number, status: BgmEpisodeStatus) =>
-      ipcRenderer.invoke(IPC_CHANNELS.ANIME_BGM_UPDATE_EPISODE, episodeId, status),
     updateBgmCollectionType: (subjectId: number, type: BgmCollectionType) =>
       ipcRenderer.invoke(IPC_CHANNELS.ANIME_BGM_UPDATE_COLLECTION, subjectId, type),
 
@@ -192,8 +193,8 @@ const api: KohakuApi = {
       ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_START_STREAM, input),
     selectBtStreamFile: (fileIndex: number) =>
       ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_SELECT_FILE, fileIndex),
-    stopBtStream: (removeCache?: boolean) =>
-      ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_STOP_STREAM, removeCache),
+    stopBtStream: (removeCache?: boolean, sessionId?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_STOP_STREAM, removeCache, sessionId),
     getBtStreamStatus: () => ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_GET_STATUS),
     getBtCacheStats: () => ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_CACHE_STATS),
     clearBtCache: () => ipcRenderer.invoke(IPC_CHANNELS.ANIME_BT_CLEAR_CACHE),
@@ -249,8 +250,8 @@ const api: KohakuApi = {
       ipcRenderer.invoke(IPC_CHANNELS.PLAYER_SAVE_PROGRESS, input),
     launchMpv: (input: MpvLaunchInput) =>
       ipcRenderer.invoke(IPC_CHANNELS.PLAYER_LAUNCH_MPV, input),
-    stopMpv: () => ipcRenderer.invoke(IPC_CHANNELS.PLAYER_STOP_MPV),
-    getMpvStatus: () => ipcRenderer.invoke(IPC_CHANNELS.PLAYER_GET_MPV_STATUS),
+    stopMpv: (requestId) => ipcRenderer.invoke(IPC_CHANNELS.PLAYER_STOP_MPV, requestId),
+    checkMpv: () => ipcRenderer.invoke(IPC_CHANNELS.PLAYER_CHECK_MPV),
     onMpvStatusChanged: (callback) => {
       const listener = (_event: Electron.IpcRendererEvent, status: MpvStatusEvent) =>
         callback(status)

@@ -1,5 +1,7 @@
-import { spawn, type ChildProcess } from 'child_process'
-import { existsSync } from 'fs'
+import { execFile, spawn, type ChildProcess } from 'child_process'
+import { statSync } from 'fs'
+import { basename, isAbsolute } from 'path'
+import { promisify } from 'util'
 import { createConnection, type Socket } from 'net'
 import type { BrowserWindow } from 'electron'
 import { saveWatchProgress } from '@main/services/anime/history'
@@ -9,6 +11,7 @@ import type { MpvLaunchInput, MpvStatusEvent } from '@shared/types'
 
 const MPV_PIPE_PATH = '\\\\.\\pipe\\kohaku-mpv'
 const POLL_INTERVAL_MS = 2000
+const OPEN_FAILED = '无法解析当前视频，请尝试更换片源'
 
 interface MpvSessionState {
   proc: ChildProcess
@@ -18,8 +21,8 @@ interface MpvSessionState {
   input: MpvLaunchInput
   positionSec: number
   durationSec: number
+  receivedPosition: boolean
   lastPersistAt: number
-  autoSynced: boolean
   buffer: string
   closed: boolean
 }
@@ -38,30 +41,43 @@ function emitStatus(status: MpvStatusEvent): void {
   }
 }
 
-export function getMpvStatus(): MpvStatusEvent {
-  if (!activeSession) {
-    return { running: false, positionSec: 0, durationSec: 0 }
+function configuredMpv(): string {
+  const path = getSettingsBundle().tools.mpvPath.trim()
+  if (
+    !isAbsolute(path) ||
+    basename(path).toLowerCase() !== 'mpv.exe' ||
+    !statSync(path, { throwIfNoEntry: false })?.isFile()
+  ) {
+    throw new Error('请选择有效的 mpv.exe 文件')
   }
-  return {
-    running: true,
-    positionSec: activeSession.positionSec,
-    durationSec: activeSession.durationSec,
-    title: activeSession.input.title,
-    autoSyncedToBgm: activeSession.autoSynced
+  return path
+}
+
+export async function checkMpv(): Promise<boolean> {
+  try {
+    const { stdout, stderr } = await promisify(execFile)(
+      configuredMpv(),
+      ['--no-config', '--terminal=yes', '--version'],
+      { windowsHide: true, timeout: 5000 }
+    )
+    return /^mpv\s+\S+/im.test(`${stdout}\n${stderr}`)
+  } catch {
+    return false
   }
 }
 
 async function persistSessionProgress(session: MpvSessionState, force = false): Promise<void> {
   const { bangumiSubjectId, episodeId, episodeSort, sourceId, channelName } = session.input
   if (!bangumiSubjectId || !episodeId) return
-  if (session.durationSec <= 0 && session.positionSec <= 0) return
+  // 启动参数中的断点不是一次播放反馈。打开失败时不要用它覆盖历史时长。
+  if (!session.receivedPosition || session.durationSec <= 0) return
 
   const now = Date.now()
   if (!force && now - session.lastPersistAt < 8000) return
   session.lastPersistAt = now
 
   try {
-    const res = await saveWatchProgress({
+    await saveWatchProgress({
       bangumiSubjectId,
       episodeId,
       episodeSort: episodeSort ?? null,
@@ -70,16 +86,6 @@ async function persistSessionProgress(session: MpvSessionState, force = false): 
       positionSec: session.positionSec,
       durationSec: session.durationSec
     })
-    if (res.autoSyncedToBgm) {
-      session.autoSynced = true
-      emitStatus({
-        running: !session.closed,
-        positionSec: session.positionSec,
-        durationSec: session.durationSec,
-        title: session.input.title,
-        autoSyncedToBgm: true
-      })
-    }
   } catch {
     // 静默忽略单次落盘失败
   }
@@ -110,12 +116,12 @@ function cleanupSession(session: MpvSessionState, errorMsg?: string): void {
   }
 
   emitStatus({
+    requestId: session.input.requestId,
     running: false,
     positionSec: session.positionSec,
     durationSec: session.durationSec,
     title: session.input.title,
-    error: errorMsg,
-    autoSyncedToBgm: session.autoSynced
+    error: errorMsg
   })
 }
 
@@ -155,13 +161,21 @@ function connectPipeWithRetry(session: MpvSessionState, attempt = 0): void {
       if (!line.trim()) continue
       try {
         const msg = JSON.parse(line) as {
+          event?: string
+          reason?: string
           request_id?: number
           error?: string
           data?: unknown
         }
+        if (msg.event === 'end-file' && msg.reason === 'error') {
+          cleanupSession(session, OPEN_FAILED)
+          if (!session.proc.killed) session.proc.kill()
+          return
+        }
         if (msg.error !== 'success') continue
         if (msg.request_id === 1 && typeof msg.data === 'number' && Number.isFinite(msg.data)) {
           session.positionSec = msg.data
+          session.receivedPosition = true
           updated = true
         } else if (
           msg.request_id === 2 &&
@@ -178,11 +192,11 @@ function connectPipeWithRetry(session: MpvSessionState, attempt = 0): void {
 
     if (updated) {
       emitStatus({
+        requestId: session.input.requestId,
         running: true,
         positionSec: session.positionSec,
         durationSec: session.durationSec,
-        title: session.input.title,
-        autoSyncedToBgm: session.autoSynced
+        title: session.input.title
       })
       void persistSessionProgress(session, false)
     }
@@ -208,12 +222,9 @@ function connectPipeWithRetry(session: MpvSessionState, attempt = 0): void {
   })
 }
 
-export function stopMpv(): void {
-  if (!activeSession) {
-    emitStatus({ running: false, positionSec: 0, durationSec: 0 })
-    return
-  }
+export function stopMpv(requestId?: string): void {
   const session = activeSession
+  if (!session || (requestId !== undefined && session.input.requestId !== requestId)) return
   try {
     if (!session.proc.killed) {
       session.proc.kill()
@@ -224,17 +235,11 @@ export function stopMpv(): void {
   cleanupSession(session)
 }
 
-export async function launchMpv(input: MpvLaunchInput): Promise<MpvStatusEvent> {
-  stopMpv()
-
-  const { tools } = getSettingsBundle()
-  const mpvExe = tools.mpvPath.trim() || 'mpv.exe'
-  if (tools.mpvPath.trim() && !existsSync(tools.mpvPath.trim())) {
-    throw new Error('未找到外部播放器程序，请在「设置 -> 工具与网络」中重新选择')
-  }
+export async function launchMpv(input: MpvLaunchInput): Promise<void> {
+  if (activeSession) throw new Error('外部播放器正在播放其他视频')
+  const mpvExe = configuredMpv()
 
   const args: string[] = [
-    input.urlOrPath,
     `--input-ipc-server=${MPV_PIPE_PATH}`,
     `--force-media-title=${input.title || 'Kohaku Player'}`
   ]
@@ -261,6 +266,7 @@ export async function launchMpv(input: MpvLaunchInput): Promise<MpvStatusEvent> 
   if (headerFields.length > 0) {
     args.push(`--http-header-fields=${headerFields.join(',')}`)
   }
+  args.push('--', input.urlOrPath)
 
   const proc = spawn(mpvExe, args, {
     windowsHide: false,
@@ -275,51 +281,27 @@ export async function launchMpv(input: MpvLaunchInput): Promise<MpvStatusEvent> 
     input,
     positionSec: input.startPositionSec ?? 0,
     durationSec: 0,
+    receivedPosition: false,
     lastPersistAt: 0,
-    autoSynced: false,
     buffer: '',
     closed: false
   }
 
-  return await new Promise<MpvStatusEvent>((resolve, reject) => {
-    let settled = false
-
-    const onSpawn = () => {
-      if (settled) return
-      settled = true
-      proc.off('error', onStartupError)
-
-      activeSession = session
-
-      proc.on('error', () => {
-        cleanupSession(session, '外部播放器运行异常，已退出')
-      })
-
-      proc.on('exit', () => {
-        cleanupSession(session)
-      })
-
-      // 延迟 450ms 等待 MPV 初始化 Named Pipe
-      session.connectTimer = setTimeout(() => {
-        connectPipeWithRetry(session, 0)
-      }, 450)
-
-      const initialStatus = getMpvStatus()
-      emitStatus(initialStatus)
-      resolve(initialStatus)
-    }
-
-    const onStartupError = () => {
-      if (settled) return
-      settled = true
-      proc.off('spawn', onSpawn)
-      session.closed = true
-      reject(
-        new Error('无法启动外部播放器，请在「设置 -> 工具与网络」检查播放器路径')
-      )
-    }
-
-    proc.once('spawn', onSpawn)
-    proc.once('error', onStartupError)
+  // 切集或关闭可能早于 spawn 事件，先登记本次请求以便准确取消。
+  activeSession = session
+  proc.on('error', () => cleanupSession(session, OPEN_FAILED))
+  proc.once('exit', (code) => {
+    // 打开失败时，mpv 可能在命名管道建立之前就已退出。
+    cleanupSession(session, code !== null && code !== 0 ? OPEN_FAILED : undefined)
+  })
+  proc.once('spawn', () => {
+    if (session.closed) return
+    session.connectTimer = setTimeout(() => connectPipeWithRetry(session), 450)
+    emitStatus({
+      requestId: input.requestId,
+      running: true,
+      positionSec: session.positionSec,
+      durationSec: 0
+    })
   })
 }

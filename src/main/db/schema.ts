@@ -110,6 +110,7 @@ export const animeWatchHistory = sqliteTable(
     durationSec: real('duration_sec').notNull().default(0),
     watchedSec: real('watched_sec'),
     watchedAt: integer('watched_at'),
+    watchedByDay: text('watched_by_day', { mode: 'json' }).$type<Record<string, number>>(),
     completedAt: integer('completed_at'),
     syncedToBgm: integer('synced_to_bgm').notNull().default(0),
     updatedAt: integer('updated_at').notNull()

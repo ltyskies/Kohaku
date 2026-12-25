@@ -7,11 +7,9 @@ import {
   createGroup,
   deleteGame,
   deleteGroup,
-  getGameById,
   inspectImportPath,
   listGames,
   listGroups,
-  renameGroup,
   setGameGroups,
   setGameLocalImage,
   updateGame
@@ -26,6 +24,7 @@ import {
   createGameBackup,
   deleteGameBackup,
   listGameBackups,
+  previewGameRestore,
   resolveSaveDir,
   restoreGameBackup
 } from '@main/services/galgame/save-backup'
@@ -34,7 +33,8 @@ import type {
   ApplyMetadataInput,
   GameCreateInput,
   GameUpdateInput,
-  MetadataSource
+  MetadataSource,
+  RestoreBackupPlan
 } from '@shared/types'
 
 export function registerGalgameIpc(getMainWindow: () => BrowserWindow | null): void {
@@ -55,10 +55,6 @@ export function registerGalgameIpc(getMainWindow: () => BrowserWindow | null): v
 
   // Galgame 库 CRUD
   ipcMain.handle(IPC_CHANNELS.GAL_LIST_GAMES, () => listGames())
-
-  ipcMain.handle(IPC_CHANNELS.GAL_GET_GAME, (_event, gameId: string) => {
-    return getGameById(gameId)
-  })
 
   ipcMain.handle(IPC_CHANNELS.GAL_INSPECT_IMPORT, (_event, targetPath: string) => {
     if (typeof targetPath !== 'string' || !targetPath.trim()) {
@@ -111,13 +107,6 @@ export function registerGalgameIpc(getMainWindow: () => BrowserWindow | null): v
     return createGroup(name)
   })
 
-  ipcMain.handle(
-    IPC_CHANNELS.GAL_RENAME_GROUP,
-    (_event, groupId: string, name: string) => {
-      return renameGroup(groupId, name)
-    }
-  )
-
   ipcMain.handle(IPC_CHANNELS.GAL_DELETE_GROUP, (_event, groupId: string) => {
     deleteGroup(groupId)
   })
@@ -145,8 +134,10 @@ export function registerGalgameIpc(getMainWindow: () => BrowserWindow | null): v
   )
 
   // 启动与时长监控
-  ipcMain.handle(IPC_CHANNELS.GAL_LAUNCH_GAME, (_event, gameId: string) => {
-    return launchGame(gameId)
+  ipcMain.handle(IPC_CHANNELS.GAL_LAUNCH_GAME, ({ sender }, gameId: string) => {
+    return launchGame(gameId, (title) => {
+      if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.GAL_EARLY_EXIT, title)
+    })
   })
 
   ipcMain.handle(IPC_CHANNELS.GAL_GET_RUNNING, () => getRunningGames())
@@ -172,9 +163,16 @@ export function registerGalgameIpc(getMainWindow: () => BrowserWindow | null): v
   )
 
   ipcMain.handle(
-    IPC_CHANNELS.GAL_RESTORE_BACKUP,
+    IPC_CHANNELS.GAL_PREVIEW_RESTORE,
     (_event, gameId: string, backupId: string) => {
-      return restoreGameBackup(gameId, backupId)
+      return previewGameRestore(gameId, backupId)
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.GAL_RESTORE_BACKUP,
+    (_event, gameId: string, plan: RestoreBackupPlan) => {
+      return restoreGameBackup(gameId, plan)
     }
   )
 

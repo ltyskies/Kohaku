@@ -166,7 +166,7 @@ export function BtSourcePanel({
                 key={src.id}
                 type="button"
                 onClick={() => onToggleSource(src.id)}
-                className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                className={`cursor-pointer rounded-[var(--r-sm)] px-2.5 py-1.5 text-[length:var(--fs-label)] font-medium transition ${
                   active ? 'accent-pill' : 'ui-btn-secondary'
                 }`}
               >
@@ -187,14 +187,14 @@ export function BtSourcePanel({
                 if (e.key === 'Enter') handleTriggerSearch()
               }}
               placeholder="输入番剧名搜索片源..."
-              className="ui-input w-full py-2 pr-3 pl-9 text-xs"
+              className="ui-input w-full py-2 pr-3 pl-9 text-[length:var(--fs-label)]"
             />
           </div>
           <button
             type="button"
             disabled={searching}
             onClick={handleTriggerSearch}
-            className="accent-btn flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-xs"
+            className="accent-btn flex shrink-0 cursor-pointer items-center gap-1.5 rounded-[var(--r-sm)] px-4 py-2 text-[length:var(--fs-label)]"
           >
             {searching ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -208,8 +208,8 @@ export function BtSourcePanel({
 
       {/* 清晰分组的筛选条 */}
       {items.length > 0 && (
-        <div className="glass-subtle space-y-2.5 p-3.5">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="rounded-[var(--r-md)] bg-[var(--surface-subtle)] space-y-2.5 p-3.5">
+          <div className="flex flex-wrap items-center gap-2 text-[length:var(--fs-label)]">
             <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
               <Filter className="h-3.5 w-3.5" />
               筛选
@@ -228,7 +228,7 @@ export function BtSourcePanel({
                     onSelectFilterEp(found ?? null)
                   }
                 }}
-                className="ui-input px-2.5 py-1 text-xs"
+                className="ui-input px-2.5 py-1 text-[length:var(--fs-label)]"
               >
                 <option value="ALL">全部集数 ({items.length})</option>
                 {mainEpisodes.map((ep) => (
@@ -240,7 +240,7 @@ export function BtSourcePanel({
             )}
 
             {targetEpSort !== null && epMatchedCount === 0 && (
-              <span className="text-[11px] text-[var(--text-muted)]">
+              <span className="text-xs text-[var(--text-muted)]">
                 第 {targetEpSort} 集暂无精确匹配，已显示全部
               </span>
             )}
@@ -250,7 +250,7 @@ export function BtSourcePanel({
                 <button
                   type="button"
                   onClick={() => setSelectedResolution('ALL')}
-                  className={`cursor-pointer rounded-md px-2 py-0.5 text-xs transition ${
+                  className={`cursor-pointer rounded-[var(--r-sm)] px-2 py-0.5 text-xs transition ${
                     selectedResolution === 'ALL'
                       ? 'accent-pill font-medium'
                       : 'text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
@@ -263,7 +263,7 @@ export function BtSourcePanel({
                     key={r}
                     type="button"
                     onClick={() => setSelectedResolution(r)}
-                    className={`cursor-pointer rounded-md px-2 py-0.5 text-xs transition ${
+                    className={`cursor-pointer rounded-[var(--r-sm)] px-2 py-0.5 text-xs transition ${
                       selectedResolution === r
                         ? 'accent-btn'
                         : 'bg-[var(--surface-chip)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'
@@ -280,7 +280,7 @@ export function BtSourcePanel({
                 <button
                   type="button"
                   onClick={() => setSelectedLang('ALL')}
-                  className={`cursor-pointer rounded-md px-2 py-0.5 text-xs transition ${
+                  className={`cursor-pointer rounded-[var(--r-sm)] px-2 py-0.5 text-xs transition ${
                     selectedLang === 'ALL'
                       ? 'accent-pill font-medium'
                       : 'text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
@@ -293,7 +293,7 @@ export function BtSourcePanel({
                     key={lang}
                     type="button"
                     onClick={() => setSelectedLang(lang)}
-                    className={`cursor-pointer rounded-md px-2 py-0.5 text-xs transition ${
+                    className={`cursor-pointer rounded-[var(--r-sm)] px-2 py-0.5 text-xs transition ${
                       selectedLang === lang
                         ? 'accent-btn'
                         : 'bg-[var(--surface-chip)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'
@@ -312,7 +312,7 @@ export function BtSourcePanel({
               <button
                 type="button"
                 onClick={() => setSelectedSubgroup('ALL')}
-                className={`cursor-pointer rounded-md px-2 py-0.5 text-xs transition ${
+                className={`cursor-pointer rounded-[var(--r-sm)] px-2 py-0.5 text-xs transition ${
                   selectedSubgroup === 'ALL'
                     ? 'accent-btn'
                     : 'bg-[var(--surface-chip)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'
@@ -325,7 +325,7 @@ export function BtSourcePanel({
                   key={sg}
                   type="button"
                   onClick={() => setSelectedSubgroup(sg)}
-                  className={`cursor-pointer rounded-md px-2 py-0.5 text-xs transition ${
+                  className={`cursor-pointer rounded-[var(--r-sm)] px-2 py-0.5 text-xs transition ${
                     selectedSubgroup === sg
                       ? 'accent-btn'
                       : 'bg-[var(--surface-chip)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'
@@ -340,7 +340,7 @@ export function BtSourcePanel({
       )}
 
       {errors.length > 0 && (
-        <div className="ui-badge-warning space-y-1 rounded-xl px-4 py-3 text-xs">
+        <div className="ui-badge-warning space-y-1 rounded-[var(--r-md)] px-4 py-3 text-xs">
           <div className="font-medium">
             部分片源站暂时无法连接（如遇网络限制，可在「设置 → 外部工具与代理」中开启网络代理）：
           </div>
@@ -353,21 +353,21 @@ export function BtSourcePanel({
       )}
 
       {searching && items.length === 0 && (
-        <div className="flex items-center justify-center gap-2 py-12 text-xs text-[var(--text-muted)]">
+        <div className="flex items-center justify-center gap-2 py-12 text-sm text-[var(--text-muted)]">
           <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-color)]" />
           正在搜索可用字幕组片源...
         </div>
       )}
 
       {!searching && hasSearched && filteredItems.length === 0 && (
-        <div className="rounded-xl border border-dashed border-[var(--glass-border-strong)] py-10 text-center text-xs text-[var(--text-muted)]">
+        <div className="rounded-[var(--r-md)] bg-[var(--surface-subtle)] py-10 text-center text-sm text-[var(--text-muted)]">
           暂无符合筛选条件的片源，可以尝试精简番剧关键词或切换筛选条件。
         </div>
       )}
 
       {/* 片源列表 */}
       {filteredItems.length > 0 && (
-        <div className="max-h-[520px] space-y-2.5 overflow-y-auto pr-1">
+        <div className="max-h-[520px] space-y-3 overflow-y-auto pr-1">
           {filteredItems.slice(0, 50).map((item) => {
             const isStarting = startingItemId === item.id
             const isCopied = copiedId === item.id
@@ -379,46 +379,46 @@ export function BtSourcePanel({
             return (
               <div
                 key={item.id}
-                className="flex items-center justify-between gap-4 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-subtle)] px-4 py-3.5 transition hover:border-[var(--accent-border)] hover:bg-[var(--surface-hover)]"
+                className="glass-subtle flex items-center justify-between gap-4 px-4 py-3.5"
               >
                 <div className="min-w-0 flex-1 space-y-1.5 overflow-hidden">
-                  <div className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11px]">
+                  <div className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-xs">
                     <span
                       title={item.sourceName}
-                      className="min-w-[52px] max-w-[136px] shrink truncate rounded-md bg-[var(--surface-chip)] px-2 py-0.5 font-medium text-[var(--text-secondary)]"
+                      className="min-w-[52px] max-w-[136px] shrink truncate rounded-[var(--r-sm)] bg-[var(--surface-chip)] px-2 py-0.5 font-medium text-[var(--text-secondary)]"
                     >
                       {item.sourceName}
                     </span>
                     {item.subgroup && (
                       <span
                         title={item.subgroup}
-                        className="accent-pill min-w-0 max-w-[180px] shrink truncate rounded-md px-2 py-0.5 font-medium"
+                        className="accent-pill min-w-0 max-w-[180px] shrink truncate rounded-[var(--r-sm)] px-2 py-0.5 font-medium"
                       >
                         {item.subgroup}
                       </span>
                     )}
                     {item.episodeSort !== null && (
-                      <span className="ui-badge-success shrink-0 rounded-md px-2 py-0.5 font-medium">
+                      <span className="ui-badge-success shrink-0 rounded-[var(--r-sm)] px-2 py-0.5 font-medium">
                         第 {item.episodeSort} 集
                       </span>
                     )}
                     {item.isCollection && (
-                      <span className="accent-pill shrink-0 rounded-md px-2 py-0.5 font-medium">
+                      <span className="accent-pill shrink-0 rounded-[var(--r-sm)] px-2 py-0.5 font-medium">
                         合集
                       </span>
                     )}
                     {item.resolution && (
-                      <span className="shrink-0 rounded-md bg-[var(--surface-chip)] px-2 py-0.5 font-medium text-[var(--text-primary)]">
+                      <span className="shrink-0 rounded-[var(--r-sm)] bg-[var(--surface-chip)] px-2 py-0.5 font-medium text-[var(--text-primary)]">
                         {item.resolution}
                       </span>
                     )}
                     {item.subtitleLang && (
-                      <span className="shrink-0 rounded-md bg-[var(--surface-chip)] px-2 py-0.5 text-[var(--text-secondary)]">
+                      <span className="shrink-0 rounded-[var(--r-sm)] bg-[var(--surface-chip)] px-2 py-0.5 text-[var(--text-secondary)]">
                         {item.subtitleLang}
                       </span>
                     )}
                     {item.formatHint === 'mp4' && (
-                      <span className="ui-badge-success shrink-0 rounded-md px-2 py-0.5 font-medium">
+                      <span className="ui-badge-success shrink-0 rounded-[var(--r-sm)] px-2 py-0.5 font-medium">
                         推荐直放
                       </span>
                     )}
@@ -436,7 +436,7 @@ export function BtSourcePanel({
                   </div>
 
                   <div
-                    className="truncate text-xs leading-relaxed font-medium text-[var(--text-primary)]"
+                    className="truncate text-[length:var(--fs-label)] leading-relaxed font-medium text-[var(--text-primary)]"
                     title={item.title}
                   >
                     {item.title}
@@ -449,7 +449,7 @@ export function BtSourcePanel({
                     disabled={busy || !canPlay}
                     onClick={() => onPlayItem(item)}
                     title={canPlay ? '立即播放' : '该片源暂无可用播放地址'}
-                    className="accent-btn flex h-8 min-w-[78px] shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-xs"
+                    className="accent-btn flex h-8 min-w-[78px] shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--r-sm)] px-3.5 text-[length:var(--fs-label)]"
                   >
                     {isStarting ? (
                       <>
@@ -475,7 +475,7 @@ export function BtSourcePanel({
                           ? '复制磁力链接'
                           : '复制种子链接'
                     }
-                    className="ui-btn-secondary flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xl px-2.5 text-xs"
+                    className="ui-btn-secondary flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-[var(--r-sm)] px-2.5 text-xs"
                   >
                     {isCopied ? (
                       <Check className="h-3.5 w-3.5 text-[var(--success-text)]" />
@@ -494,7 +494,7 @@ export function BtSourcePanel({
                       }
                     }}
                     title={canDownload ? '下载种子文件' : '该片源暂不提供种子文件下载'}
-                    className="ui-btn-secondary flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl"
+                    className="ui-btn-secondary flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[var(--r-sm)]"
                   >
                     <Download className="h-3.5 w-3.5" />
                   </button>
@@ -508,7 +508,7 @@ export function BtSourcePanel({
                       }
                     }}
                     title={canOpenPage ? '在浏览器中查看发布页' : '该片源暂无发布页链接'}
-                    className="ui-btn-secondary flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl"
+                    className="ui-btn-secondary flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[var(--r-sm)]"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
                   </button>

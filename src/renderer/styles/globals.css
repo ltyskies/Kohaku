@@ -1,15 +1,35 @@
 @import "tailwindcss";
 
 :root {
+  /* 间距规范（4px 基准） */
+  --space-section: 40px;
+  --space-block: 24px;
+  --space-item: 12px;
+  --page-padding: 32px 40px;
+
+  /* 字号规范（6 档，禁用 10px / 11px） */
+  --fs-caption: 12px;
+  --fs-label: 13px;
+  --fs-body: 14px;
+  --fs-title: 16px;
+  --fs-h2: 20px;
+  --fs-h1: 28px;
+
+  /* 圆角规范（3 档） */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --radius-card: var(--r-lg);
+
   --bg-image: none;
   --bg-blur: 2px;
   --bg-overlay-alpha: 0.42;
   --glass-blur: 18px;
   --glass-alpha: 0.78;
-  --radius-card: 16px;
   --accent-color: #38bdf8;
   --accent-rgb: 56, 189, 248;
   --accent-fg: #0f172a;
+  --accent-text: #38bdf8;
   --accent-soft: rgba(56, 189, 248, 0.16);
   --accent-border: rgba(56, 189, 248, 0.38);
   --font-sans: "Segoe UI Variable Text", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
@@ -31,10 +51,12 @@
   --surface-backdrop: rgba(4, 6, 10, 0.68);
   --hero-fade: rgba(13, 17, 23, 0.92);
   --text-primary: #f1f5f9;
-  --text-secondary: rgba(226, 232, 240, 0.78);
-  --text-muted: rgba(148, 163, 184, 0.78);
+  --text-secondary: rgba(226, 232, 240, 0.84);
+  --text-muted: rgba(163, 178, 198, 0.88);
   --shadow-card: 0 8px 28px rgba(0, 0, 0, 0.28);
   --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.18);
+  --shadow-poster: 0 4px 14px rgba(0, 0, 0, 0.28);
+  --shadow-poster-hover: 0 16px 34px rgba(0, 0, 0, 0.48);
 
   /* 状态语义色（暗色） */
   --success-bg: rgba(16, 185, 129, 0.16);
@@ -55,20 +77,22 @@
   --glass-elevated-rgb: 248, 250, 252;
   --glass-surface: rgba(var(--glass-surface-rgb), var(--glass-alpha));
   --glass-surface-strong: rgba(var(--glass-surface-rgb), 0.96);
-  --glass-border: rgba(15, 23, 42, 0.09);
-  --glass-border-strong: rgba(15, 23, 42, 0.18);
-  --surface-subtle: rgba(15, 23, 42, 0.038);
-  --surface-hover: rgba(15, 23, 42, 0.07);
-  --surface-input: rgba(15, 23, 42, 0.045);
-  --surface-chip: rgba(15, 23, 42, 0.065);
-  --surface-modal: rgba(255, 255, 255, 0.96);
+  --glass-border: rgba(15, 23, 42, 0.1);
+  --glass-border-strong: rgba(15, 23, 42, 0.2);
+  --surface-subtle: rgba(15, 23, 42, 0.042);
+  --surface-hover: rgba(15, 23, 42, 0.078);
+  --surface-input: rgba(15, 23, 42, 0.04);
+  --surface-chip: rgba(15, 23, 42, 0.068);
+  --surface-modal: rgba(255, 255, 255, 0.97);
   --surface-backdrop: rgba(15, 23, 42, 0.38);
   --hero-fade: rgba(255, 255, 255, 0.94);
   --text-primary: #0f172a;
   --text-secondary: #334155;
-  --text-muted: #64748b;
+  --text-muted: #526277;
   --shadow-card: 0 6px 24px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
   --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.05);
+  --shadow-poster: 0 4px 14px rgba(15, 23, 42, 0.1), 0 1px 3px rgba(15, 23, 42, 0.06);
+  --shadow-poster-hover: 0 16px 32px rgba(15, 23, 42, 0.18), 0 4px 10px rgba(15, 23, 42, 0.08);
 
   /* 状态语义色（浅色高对比度） */
   --success-bg: rgba(16, 185, 129, 0.12);
@@ -95,6 +119,8 @@ body,
   padding: 0;
   overflow: hidden;
   font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  line-height: 1.5;
   color: var(--text-primary);
   background-color: var(--surface-base);
   -webkit-font-smoothing: antialiased;
@@ -204,21 +230,113 @@ select option {
   backdrop-filter: blur(calc(var(--glass-blur) * 1.2)) saturate(1.25);
   -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 1.2)) saturate(1.25);
   border: 1px solid var(--glass-border-strong);
-  border-radius: calc(var(--radius-card) + 2px);
+  border-radius: var(--r-lg);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.24);
 }
 
 .glass-subtle {
   background-color: var(--surface-subtle);
+  border: none;
+  border-radius: var(--r-md);
+  transition: background-color 150ms ease;
+}
+
+.glass-subtle:hover {
+  background-color: var(--surface-hover);
+}
+
+.poster-cover {
+  box-shadow: var(--shadow-poster);
+}
+
+.group:hover .poster-cover,
+button.poster-cover:hover {
+  box-shadow: var(--shadow-poster-hover);
+}
+
+.hero-scrim {
+  background:
+    linear-gradient(
+      90deg,
+      rgba(var(--glass-surface-rgb), 0.94) 0%,
+      rgba(var(--glass-surface-rgb), 0.82) 48%,
+      rgba(var(--glass-surface-rgb), 0.48) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(var(--glass-surface-rgb), 0.1) 0%,
+      rgba(var(--glass-surface-rgb), 0.72) 100%
+    );
+}
+
+.hero-empty-bg {
+  background: radial-gradient(
+    65% 110% at 88% 20%,
+    rgba(var(--accent-rgb), 0.14) 0%,
+    transparent 70%
+  );
+}
+
+/* 详情页沉浸式主视觉渐变：底部自然融入页面底色，兼顾暗/浅色可读性 */
+.detail-hero-scrim {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(var(--surface-overlay-rgb), 0.24) 0%,
+      rgba(var(--surface-overlay-rgb), 0.58) 52%,
+      rgba(var(--surface-overlay-rgb), 0.94) 90%,
+      var(--surface-base) 100%
+    ),
+    linear-gradient(
+      90deg,
+      rgba(var(--surface-overlay-rgb), 0.52) 0%,
+      rgba(var(--surface-overlay-rgb), 0.22) 55%,
+      rgba(var(--surface-overlay-rgb), 0.36) 100%
+    );
+}
+
+:root[data-theme="light"] .detail-hero-scrim {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(var(--surface-overlay-rgb), 0.56) 0%,
+      rgba(var(--surface-overlay-rgb), 0.8) 50%,
+      rgba(var(--surface-overlay-rgb), 0.96) 88%,
+      var(--surface-base) 100%
+    ),
+    linear-gradient(
+      90deg,
+      rgba(var(--surface-overlay-rgb), 0.68) 0%,
+      rgba(var(--surface-overlay-rgb), 0.36) 55%,
+      rgba(var(--surface-overlay-rgb), 0.48) 100%
+    );
+}
+
+.detail-hero-control {
+  background-color: rgba(var(--glass-surface-rgb), 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--glass-border);
-  border-radius: calc(var(--radius-card) * 0.72);
+  border-radius: var(--r-sm);
+  color: var(--text-primary);
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.detail-hero-control:hover:not(:disabled) {
+  background-color: rgba(var(--glass-surface-rgb), 0.9);
+  border-color: var(--glass-border-strong);
+}
+
+.detail-hero-control:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 
 .ui-input {
   background-color: var(--surface-input);
-  border: 1px solid var(--glass-border);
+  border: 1px solid var(--glass-border-strong);
   color: var(--text-primary);
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   outline: none;
   transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
 }
@@ -235,6 +353,7 @@ select option {
 .ui-btn-secondary {
   background-color: var(--surface-subtle);
   border: 1px solid var(--glass-border);
+  border-radius: var(--r-sm);
   color: var(--text-secondary);
   transition: all 150ms ease;
 }
@@ -272,11 +391,12 @@ select option {
 .accent-pill {
   background-color: var(--accent-soft);
   border: 1px solid var(--accent-border);
-  color: var(--accent-color);
+  color: var(--accent-text);
 }
 
 .accent-btn {
   background-color: var(--accent-color);
+  border-radius: var(--r-sm);
   color: var(--accent-fg);
   font-weight: 600;
   transition: filter 150ms ease, transform 150ms ease;

@@ -12,7 +12,7 @@ export function ToastHost() {
   return (
     <div
       className={`pointer-events-none fixed top-14 right-0 z-[90] flex flex-col items-center gap-2 px-4 transition-[left] duration-200 ${
-        isPlayerOpen ? 'left-0' : 'left-[var(--sidebar-width,228px)]'
+        isPlayerOpen ? 'left-0' : 'left-[var(--sidebar-width,240px)]'
       }`}
     >
       {toasts.map((toast) => (

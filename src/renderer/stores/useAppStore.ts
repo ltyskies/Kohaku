@@ -43,11 +43,17 @@ interface AppState {
   bgmProfile: BgmUserProfile | null
   bgmLoggingIn: boolean
   toasts: ToastItem[]
+  pendingGalgameId: string | null
+  pendingGalgameImport: boolean
   pendingAnimeSubjectId: number | null
   pendingSettingsTab: SettingsTab | null
 
   hydrate: () => Promise<void>
   setActivePage: (page: NavPage) => void
+  openGalgameDetail: (gameId: string) => void
+  clearPendingGalgameDetail: () => void
+  openGalgameImport: () => void
+  clearPendingGalgameImport: () => void
   openAnimeSubject: (subjectId: number) => void
   clearPendingAnimeSubject: () => void
   openSettingsTab: (tab: SettingsTab) => void
@@ -98,6 +104,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   bgmProfile: null,
   bgmLoggingIn: false,
   toasts: [],
+  pendingGalgameId: null,
+  pendingGalgameImport: false,
   pendingAnimeSubjectId: null,
   pendingSettingsTab: null,
 
@@ -135,6 +143,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setActivePage: (page) => set({ activePage: page }),
+
+  openGalgameDetail: (gameId) =>
+    set({ activePage: 'galgame', pendingGalgameId: gameId, pendingGalgameImport: false }),
+
+  clearPendingGalgameDetail: () => set({ pendingGalgameId: null }),
+
+  openGalgameImport: () =>
+    set({ activePage: 'galgame', pendingGalgameId: null, pendingGalgameImport: true }),
+
+  clearPendingGalgameImport: () => set({ pendingGalgameImport: false }),
 
   openAnimeSubject: (subjectId) =>
     set({ activePage: 'anime', pendingAnimeSubjectId: subjectId }),

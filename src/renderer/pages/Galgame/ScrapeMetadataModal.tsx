@@ -208,16 +208,21 @@ export function ScrapeMetadataModal({
     <ModalOverlay onClose={onClose} closeDisabled={applying}>
       <div className="kohaku-modal flex h-[86vh] w-full max-w-5xl flex-col overflow-hidden">
         {/* 顶栏 */}
-        <div className="flex items-center justify-between border-b border-[var(--glass-border)] px-6 py-4">
-          <div className="flex items-center gap-2">
-            <AmberIcon className="h-4 w-4 text-[var(--accent-color)]" />
-            <h2 className="text-base font-semibold text-[var(--text-primary)]">搜图与作品简介</h2>
-            <span className="text-xs text-[var(--text-muted)]">· {game.title}</span>
+        <div className="flex items-center justify-between gap-4 border-b border-[var(--glass-border)] px-6 py-5">
+          <div className="flex min-w-0 items-center gap-2">
+            <AmberIcon className="h-4 w-4 shrink-0 text-[var(--accent-color)]" />
+            <h2 className="shrink-0 text-[length:var(--fs-h2)] leading-snug font-semibold text-[var(--text-primary)]">
+              搜图与作品简介
+            </h2>
+            <span className="truncate text-[length:var(--fs-label)] text-[var(--text-muted)]">
+              · {game.title}
+            </span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[var(--r-sm)] text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            title="关闭"
           >
             <X className="h-4 w-4" />
           </button>
@@ -248,7 +253,7 @@ export function ScrapeMetadataModal({
                   type="button"
                   onClick={() => toggleSource(src)}
                   className={cn(
-                    'rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer',
+                    'rounded-[var(--r-sm)] px-3 py-1.5 text-[length:var(--fs-label)] font-medium transition cursor-pointer',
                     active ? 'accent-btn' : 'ui-btn-secondary'
                   )}
                 >
@@ -262,7 +267,7 @@ export function ScrapeMetadataModal({
             type="button"
             disabled={searching}
             onClick={() => void handleSearch()}
-            className="accent-btn flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs cursor-pointer"
+            className="accent-btn flex items-center gap-1.5 rounded-[var(--r-sm)] px-4 py-2 text-[length:var(--fs-label)] cursor-pointer"
           >
             {searching ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -288,12 +293,12 @@ export function ScrapeMetadataModal({
         <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[var(--glass-border)] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
           {/* 左栏：搜索结果 */}
           <div className="flex min-h-0 flex-col lg:col-span-6">
-            <div className="border-b border-[var(--glass-border)] px-5 py-2.5 text-xs text-[var(--text-muted)]">
+            <div className="border-b border-[var(--glass-border)] px-6 py-2.5 text-[length:var(--fs-label)] text-[var(--text-muted)]">
               搜索结果（{candidates.length}）— 可一键应用或按项挑选
             </div>
-            <div className="flex-1 space-y-3 overflow-y-auto p-5">
+            <div className="flex-1 space-y-3 overflow-y-auto px-6 py-5">
               {candidates.length === 0 ? (
-                <div className="flex h-48 items-center justify-center text-xs text-[var(--text-muted)]">
+                <div className="flex h-48 items-center justify-center text-sm text-[var(--text-muted)]">
                   点击上方「全网搜索」查找封面与作品简介
                 </div>
               ) : (
@@ -307,12 +312,12 @@ export function ScrapeMetadataModal({
                       key={`${c.source}-${c.sourceId}`}
                       onClick={() => setSelectedCandidate(c)}
                       className={cn(
-                        'glass-subtle cursor-pointer p-3.5 transition',
-                        isSelected && 'border-[var(--accent-color)] ring-1 ring-[var(--accent-color)]'
+                        'glass-subtle cursor-pointer p-3.5',
+                        isSelected && 'ring-2 ring-[var(--accent-color)]'
                       )}
                     >
                       <div className="flex gap-3.5">
-                        <div className="relative h-22 w-16 shrink-0 overflow-hidden rounded-lg bg-[var(--surface-chip)]">
+                        <div className="relative h-22 w-16 shrink-0 overflow-hidden rounded-[var(--r-sm)] bg-[var(--surface-chip)]">
                           {c.coverUrl ? (
                             <img
                               src={c.coverUrl}
@@ -323,7 +328,7 @@ export function ScrapeMetadataModal({
                               )}
                             />
                           ) : (
-                            <div className="flex h-full items-center justify-center text-[10px] text-[var(--text-muted)]">
+                            <div className="flex h-full items-center justify-center text-xs text-[var(--text-muted)]">
                               无封面
                             </div>
                           )}
@@ -336,10 +341,10 @@ export function ScrapeMetadataModal({
 
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="accent-pill rounded-md px-2 py-0.5 text-[10px] font-semibold">
+                            <span className="accent-pill rounded-[var(--r-sm)] px-2 py-0.5 text-xs font-semibold">
                               {METADATA_SOURCE_LABELS[c.source]}
                             </span>
-                            <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                            <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
                               {c.score !== null && <span>★ {c.score}</span>}
                               {c.releaseDate && <span>{c.releaseDate}</span>}
                               <button
@@ -360,12 +365,12 @@ export function ScrapeMetadataModal({
                             {c.title}
                           </div>
                           {c.originalTitle && (
-                            <div className="truncate text-[11px] text-[var(--text-muted)]">
+                            <div className="truncate text-xs text-[var(--text-muted)]">
                               {c.originalTitle}
                             </div>
                           )}
                           {c.developer && (
-                            <div className="mt-0.5 truncate text-[11px] text-[var(--text-secondary)]">
+                            <div className="mt-0.5 truncate text-xs text-[var(--text-secondary)]">
                               社团：{c.developer}
                             </div>
                           )}
@@ -378,7 +383,7 @@ export function ScrapeMetadataModal({
                                 e.stopPropagation()
                                 applyCandidateAll(c)
                               }}
-                              className="accent-btn rounded-md px-2.5 py-1 text-[11px] cursor-pointer"
+                              className="accent-btn rounded-[var(--r-sm)] px-2.5 py-1 text-xs cursor-pointer"
                             >
                               一键应用
                             </button>
@@ -388,7 +393,7 @@ export function ScrapeMetadataModal({
                                 e.stopPropagation()
                                 pickField(c, 'title')
                               }}
-                              className="ui-btn-secondary rounded-md px-2 py-1 text-[11px] cursor-pointer"
+                              className="ui-btn-secondary rounded-[var(--r-sm)] px-2 py-1 text-xs cursor-pointer"
                             >
                               用标题
                             </button>
@@ -399,7 +404,7 @@ export function ScrapeMetadataModal({
                                   e.stopPropagation()
                                   pickField(c, 'cover')
                                 }}
-                                className="ui-btn-secondary rounded-md px-2 py-1 text-[11px] cursor-pointer"
+                                className="ui-btn-secondary rounded-[var(--r-sm)] px-2 py-1 text-xs cursor-pointer"
                               >
                                 用封面
                               </button>
@@ -411,7 +416,7 @@ export function ScrapeMetadataModal({
                                   e.stopPropagation()
                                   pickField(c, 'description')
                                 }}
-                                className="ui-btn-secondary rounded-md px-2 py-1 text-[11px] cursor-pointer"
+                                className="ui-btn-secondary rounded-[var(--r-sm)] px-2 py-1 text-xs cursor-pointer"
                               >
                                 用简介
                               </button>
@@ -423,7 +428,7 @@ export function ScrapeMetadataModal({
                                   e.stopPropagation()
                                   pickField(c, 'developer')
                                 }}
-                                className="ui-btn-secondary rounded-md px-2 py-1 text-[11px] cursor-pointer"
+                                className="ui-btn-secondary rounded-[var(--r-sm)] px-2 py-1 text-xs cursor-pointer"
                               >
                                 用社团
                               </button>
@@ -435,7 +440,7 @@ export function ScrapeMetadataModal({
                                   e.stopPropagation()
                                   pickField(c, 'tags')
                                 }}
-                                className="ui-btn-secondary rounded-md px-2 py-1 text-[11px] cursor-pointer"
+                                className="ui-btn-secondary rounded-[var(--r-sm)] px-2 py-1 text-xs cursor-pointer"
                               >
                                 加标签
                               </button>
@@ -452,12 +457,12 @@ export function ScrapeMetadataModal({
 
           {/* 右栏：已选资料预览与微调 */}
           <div className="flex min-h-0 flex-col lg:col-span-6">
-            <div className="border-b border-[var(--glass-border)] px-5 py-2.5 text-xs text-[var(--text-muted)]">
+            <div className="border-b border-[var(--glass-border)] px-6 py-2.5 text-[length:var(--fs-label)] text-[var(--text-muted)]">
               已选资料预览（保存前可手动微调）
             </div>
-            <div className="flex-1 space-y-4 overflow-y-auto p-5">
+            <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
               <div className="flex gap-3.5">
-                <div className="relative h-32 w-24 shrink-0 overflow-hidden rounded-xl border border-[var(--glass-border)] bg-[var(--surface-subtle)]">
+                <div className="relative h-32 w-24 shrink-0 overflow-hidden rounded-[var(--r-md)] bg-[var(--surface-subtle)]">
                   {draft.coverRemoteUrl || game.coverUrl ? (
                     <img
                       src={draft.coverRemoteUrl || game.coverUrl || ''}
@@ -468,7 +473,7 @@ export function ScrapeMetadataModal({
                       )}
                     />
                   ) : (
-                    <div className="flex h-full items-center justify-center text-[11px] text-[var(--text-muted)]">
+                    <div className="flex h-full items-center justify-center text-xs text-[var(--text-muted)]">
                       暂无封面
                     </div>
                   )}
@@ -487,7 +492,7 @@ export function ScrapeMetadataModal({
                     value={draft.originalTitle}
                     onChange={(e) => setDraft({ ...draft, originalTitle: e.target.value })}
                     placeholder="原名（日文/英文）"
-                    className="ui-input w-full px-3 py-1.5 text-xs"
+                    className="ui-input w-full px-3 py-1.5 text-[length:var(--fs-label)]"
                   />
                   <div className="grid grid-cols-2 gap-2">
                     <input
@@ -495,21 +500,21 @@ export function ScrapeMetadataModal({
                       value={draft.developer}
                       onChange={(e) => setDraft({ ...draft, developer: e.target.value })}
                       placeholder="社团 / 开发商"
-                      className="ui-input px-3 py-1.5 text-xs"
+                      className="ui-input px-3 py-1.5 text-[length:var(--fs-label)]"
                     />
                     <input
                       type="text"
                       value={draft.releaseDate}
                       onChange={(e) => setDraft({ ...draft, releaseDate: e.target.value })}
                       placeholder="发售日期 YYYY-MM-DD"
-                      className="ui-input px-3 py-1.5 text-xs"
+                      className="ui-input px-3 py-1.5 text-[length:var(--fs-label)]"
                     />
                   </div>
                 </div>
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
                   作品简介
                 </label>
                 <textarea
@@ -517,19 +522,19 @@ export function ScrapeMetadataModal({
                   value={draft.description}
                   onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                   placeholder="游戏简介..."
-                  className="ui-input w-full resize-none p-3 text-xs leading-relaxed"
+                  className="ui-input w-full resize-none p-3 text-sm leading-relaxed"
                 />
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
                   标签（{draft.tags.length}）
                 </label>
                 <div className="flex flex-wrap gap-1.5">
                   {draft.tags.map((tag) => (
                     <span
                       key={tag}
-                      className="inline-flex items-center gap-1 rounded-full border border-[var(--glass-border)] bg-[var(--surface-chip)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)]"
+                      className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-chip)] px-2.5 py-1 text-xs text-[var(--text-secondary)]"
                     >
                       {tag}
                       <button
@@ -549,7 +554,7 @@ export function ScrapeMetadataModal({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[length:var(--fs-label)]">
                 <label className="flex cursor-pointer items-center gap-2 text-[var(--text-secondary)]">
                   <input
                     type="checkbox"
@@ -559,7 +564,7 @@ export function ScrapeMetadataModal({
                   />
                   隐私保护条目
                 </label>
-                <div className="flex gap-2.5 text-[11px] text-[var(--text-muted)]">
+                <div className="flex gap-2.5 text-xs text-[var(--text-muted)]">
                   {draft.vndbId && <span>VNDB: {draft.vndbId}</span>}
                   {draft.bangumiId && <span>Bangumi: {draft.bangumiId}</span>}
                   {draft.ymgalId && <span>YMGal: {draft.ymgalId}</span>}
@@ -574,7 +579,7 @@ export function ScrapeMetadataModal({
           <button
             type="button"
             onClick={onClose}
-            className="ui-btn-secondary rounded-lg px-4 py-2 text-xs cursor-pointer"
+            className="ui-btn-secondary rounded-[var(--r-sm)] px-4 py-2 text-[length:var(--fs-label)] cursor-pointer"
           >
             取消
           </button>
@@ -582,7 +587,7 @@ export function ScrapeMetadataModal({
             type="button"
             disabled={applying}
             onClick={() => void handleApply()}
-            className="accent-btn flex items-center gap-1.5 rounded-lg px-5 py-2 text-xs shadow-sm cursor-pointer"
+            className="accent-btn flex items-center gap-1.5 rounded-[var(--r-sm)] px-5 py-2 text-[length:var(--fs-label)] shadow-sm cursor-pointer"
           >
             {applying ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

@@ -425,30 +425,6 @@ export function createGroup(name: string): GameGroup {
   return { id, name: trimmed, sortOrder: nextOrder, gameCount: 0 }
 }
 
-export function renameGroup(groupId: string, name: string): GameGroup {
-  const trimmed = name.trim()
-  if (!trimmed) throw new Error('分组名称不能为空')
-
-  const db = getDb()
-  const existing = db.select().from(gameGroups).where(eq(gameGroups.id, groupId)).get()
-  if (!existing) throw new Error('分组不存在')
-
-  db.update(gameGroups).set({ name: trimmed }).where(eq(gameGroups.id, groupId)).run()
-
-  const count = db
-    .select()
-    .from(gameGroupItems)
-    .where(eq(gameGroupItems.groupId, groupId))
-    .all().length
-
-  return {
-    id: existing.id,
-    name: trimmed,
-    sortOrder: existing.sortOrder,
-    gameCount: count
-  }
-}
-
 export function deleteGroup(groupId: string): void {
   const db = getDb()
   db.delete(gameGroups).where(eq(gameGroups.id, groupId)).run()

@@ -13,7 +13,7 @@ interface TrackedGame {
   state: RunningGameState
   timer: NodeJS.Timeout | null
   settled: boolean
-  seenAlive: boolean
+  pending?: { resolve: () => void; reject: (error: Error) => void }
 }
 
 type RunningListener = (running: RunningGameState[]) => void
@@ -47,7 +47,9 @@ export function onGameSessionRecorded(listener: SessionListener): () => void {
 }
 
 export function getRunningGames(): RunningGameState[] {
-  return Array.from(activeGames.values()).map((entry) => ({ ...entry.state }))
+  return Array.from(activeGames.values())
+    .filter((entry) => !entry.pending)
+    .map((entry) => ({ ...entry.state }))
 }
 
 export function isGameRunning(gameId: string): boolean {
@@ -65,7 +67,7 @@ export function listGameSessions(gameId: string, limit = 50): GameSession[] {
     .all()
 }
 
-export function queryRunningProcessNames(): Promise<Set<string>> {
+export function queryRunningProcessNames(): Promise<Set<string> | null> {
   return new Promise((resolve) => {
     if (process.platform !== 'win32') {
       resolve(new Set())
@@ -74,10 +76,10 @@ export function queryRunningProcessNames(): Promise<Set<string>> {
     execFile(
       'tasklist',
       ['/FO', 'CSV', '/NH'],
-      { windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+      { windowsHide: true, maxBuffer: 4 * 1024 * 1024, timeout: 5000 },
       (error, stdout) => {
         if (error || !stdout) {
-          resolve(new Set())
+          resolve(null)
           return
         }
         const names = new Set<string>()
@@ -109,6 +111,12 @@ function settleTrackedGame(gameId: string): void {
     entry.timer = null
   }
   activeGames.delete(gameId)
+
+  if (entry.pending) {
+    entry.pending.reject(new Error('未检测到游戏进程，请检查启动设置和监控进程名'))
+    emitRunningChanged()
+    return
+  }
 
   const endedAt = Date.now()
   const durationSec = Math.max(1, Math.round((endedAt - entry.state.startedAt) / 1000))
@@ -145,52 +153,48 @@ function settleTrackedGame(gameId: string): void {
   emitRunningChanged()
 }
 
-function startProcessPolling(entry: TrackedGame): void {
-  if (entry.settled || entry.timer) return
+function startProcessPolling(entry: TrackedGame): Promise<void> {
   entry.state.trackingMode = 'poll'
   const targetProc = normalizeProcName(entry.state.monitoredProcName)
-  if (!targetProc) {
-    settleTrackedGame(entry.state.gameId)
-    return
-  }
-
-  emitRunningChanged()
-
   const pollStartAt = Date.now()
   let checking = false
-
-  entry.timer = setInterval(() => {
+  const check = async () => {
     if (entry.settled || checking) return
     checking = true
+    const procs = await queryRunningProcessNames().catch(() => null)
+    checking = false
+    if (entry.settled) return
+    if (entry.pending) {
+      if (procs?.has(targetProc)) {
+        entry.pending.resolve()
+        entry.pending = undefined
+        entry.state.startedAt = Date.now()
+        emitRunningChanged()
+      } else if (Date.now() - pollStartAt >= PROCESS_APPEAR_GRACE_MS) {
+        settleTrackedGame(entry.state.gameId)
+      }
+    } else if (procs && !procs.has(targetProc)) {
+      // tasklist 查询失败不代表游戏已退出。
+      settleTrackedGame(entry.state.gameId)
+    }
+  }
 
-    void queryRunningProcessNames()
-      .then((procs) => {
-        if (entry.settled) return
-        const isAlive = procs.has(targetProc)
-        if (isAlive) {
-          entry.seenAlive = true
-          return
-        }
-
-        // 已观察到目标进程运行过，或超过启动宽限期仍未出现，则结算本次会话
-        const elapsedSincePollStart = Date.now() - pollStartAt
-        if (entry.seenAlive || elapsedSincePollStart >= PROCESS_APPEAR_GRACE_MS) {
-          settleTrackedGame(entry.state.gameId)
-        }
-      })
-      .finally(() => {
-        checking = false
-      })
-  }, POLL_INTERVAL_MS)
+  return new Promise<void>((resolve, reject) => {
+    entry.pending = { resolve, reject }
+    emitRunningChanged()
+    entry.timer = setInterval(check, POLL_INTERVAL_MS)
+    void check()
+  })
 }
 
-export function trackLaunchedGame(params: {
+export async function trackLaunchedGame(params: {
   gameId: string
   title: string
   child: ChildProcess
   monitoredProcName: string
   forcePoll: boolean
-}): RunningGameState {
+  onEarlyExit: () => void
+}): Promise<RunningGameState> {
   const startedAt = Date.now()
   const state: RunningGameState = {
     gameId: params.gameId,
@@ -204,29 +208,22 @@ export function trackLaunchedGame(params: {
   const entry: TrackedGame = {
     state,
     timer: null,
-    settled: false,
-    seenAlive: false
+    settled: false
   }
 
   activeGames.set(params.gameId, entry)
-  emitRunningChanged()
 
   if (params.forcePoll) {
-    startProcessPolling(entry)
+    await startProcessPolling(entry)
   } else {
+    emitRunningChanged()
     params.child.once('exit', () => {
       if (entry.settled) return
       const elapsed = Date.now() - startedAt
       // 若子进程 5 秒内快速退出（启动器/加密壳/LE 壳），降级轮询真实进程名
       if (elapsed < FAST_EXIT_THRESHOLD_MS && entry.state.monitoredProcName) {
-        startProcessPolling(entry)
+        void startProcessPolling(entry).catch(params.onEarlyExit)
       } else {
-        settleTrackedGame(params.gameId)
-      }
-    })
-
-    params.child.once('error', () => {
-      if (!entry.settled) {
         settleTrackedGame(params.gameId)
       }
     })

@@ -152,6 +152,36 @@ function extractRawArray(parsed: unknown): {
   return { items, detected }
 }
 
+type GameIdentity = Pick<MigrationGameCandidate, 'title' | 'exePath'>
+
+function createGameIndex() {
+  // null 表示预览中尚未入库的新游戏，undefined 表示没有匹配项。
+  const byPath = new Map<string, string | null>()
+  const byTitle = new Map<string, string | null>()
+  const pathKey = (item: GameIdentity) =>
+    item.exePath && !item.exePath.startsWith('migrated://')
+      ? normalize(item.exePath).toLowerCase()
+      : ''
+  function add(item: GameIdentity, id: string | null) {
+    const path = pathKey(item)
+    if (path) byPath.set(path, id)
+    byTitle.set(item.title.trim().toLowerCase(), id)
+  }
+  const rows = getDb()
+    .select({ id: games.id, title: games.title, exePath: games.exePath })
+    .from(games)
+    .all()
+  for (const row of rows) add(row, row.id)
+
+  return {
+    add,
+    find(item: GameIdentity) {
+      const path = pathKey(item)
+      return byPath.has(path) ? byPath.get(path) : byTitle.get(item.title.trim().toLowerCase())
+    }
+  }
+}
+
 export function previewMigrationFile(
   filePath: string,
   formatHint: MigrationFormat = 'auto'
@@ -172,19 +202,7 @@ export function previewMigrationFile(
     throw new Error('所选文件中没有找到可导入的游戏记录')
   }
 
-  const db = getDb()
-  const existingGames = db.select().from(games).all()
-  const existingByPath = new Map<string, string>()
-  const existingByTitle = new Map<string, string>()
-  for (const g of existingGames) {
-    if (g.exePath) {
-      existingByPath.set(normalize(g.exePath).toLowerCase(), g.id)
-    }
-    if (g.title) {
-      existingByTitle.set(g.title.trim().toLowerCase(), g.id)
-    }
-  }
-
+  const index = createGameIndex()
   const candidates: MigrationGameCandidate[] = []
   const warnings: string[] = []
 
@@ -265,10 +283,8 @@ export function previewMigrationFile(
     const bangumiId = asNumber(rec['bangumiId'] ?? rec['bangumi_id'] ?? rec['bgmId'])
     const vndbId = asString(rec['vndbId'] ?? rec['vndb_id']) || null
 
-    const matchedGameId =
-      (!exePath.startsWith('migrated://')
-        ? existingByPath.get(normalize(exePath).toLowerCase())
-        : undefined) ?? existingByTitle.get(title.toLowerCase())
+    const matchedGameId = index.find({ title, exePath })
+    if (matchedGameId === undefined) index.add({ title, exePath }, null)
 
     candidates.push({
       title,
@@ -285,8 +301,8 @@ export function previewMigrationFile(
       lastPlayedAt,
       bangumiId: bangumiId ? Math.round(bangumiId) : null,
       vndbId,
-      alreadyExists: Boolean(matchedGameId),
-      matchedGameId
+      alreadyExists: matchedGameId !== undefined,
+      matchedGameId: matchedGameId ?? undefined
     })
   }
 
@@ -315,8 +331,11 @@ export function commitMigrationImport(
   const now = Date.now()
 
   const runTx = sqlite.transaction(() => {
+    // 预览之后游戏库可能发生变化，按事务内的最新记录重新匹配。
+    const index = createGameIndex()
     for (const item of input.candidates) {
-      if (item.alreadyExists && item.matchedGameId) {
+      const matchedGameId = index.find(item)
+      if (matchedGameId) {
         if (input.duplicateStrategy === 'skip') {
           skippedCount += 1
           continue
@@ -325,7 +344,7 @@ export function commitMigrationImport(
         const existing = db
           .select()
           .from(games)
-          .where(eq(games.id, item.matchedGameId))
+          .where(eq(games.id, matchedGameId))
           .get()
         if (!existing) {
           skippedCount += 1
@@ -333,11 +352,12 @@ export function commitMigrationImport(
         }
 
         const diffSec = Math.max(0, item.totalPlaytimeSec - (existing.totalPlaytimeSec || 0))
-        if (diffSec > 0 || (!existing.lastPlayedAt && item.lastPlayedAt)) {
+        const lastPlayedAt = Math.max(existing.lastPlayedAt ?? 0, item.lastPlayedAt ?? 0) || null
+        if (diffSec > 0 || lastPlayedAt !== existing.lastPlayedAt) {
           db.update(games)
             .set({
               totalPlaytimeSec: (existing.totalPlaytimeSec || 0) + diffSec,
-              lastPlayedAt: existing.lastPlayedAt ?? item.lastPlayedAt ?? null,
+              lastPlayedAt,
               updatedAt: now
             })
             .where(eq(games.id, existing.id))
@@ -406,6 +426,7 @@ export function commitMigrationImport(
           .run()
       }
 
+      index.add(item, gameId)
       importedCount += 1
     }
   })

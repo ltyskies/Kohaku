@@ -2,9 +2,10 @@ import { net, protocol, safeStorage, session } from 'electron'
 import * as cheerio from 'cheerio'
 import { randomUUID } from 'crypto'
 import { eq } from 'drizzle-orm'
-import { existsSync, readdirSync, statSync } from 'fs'
-import { dirname, extname, join, normalize, resolve } from 'path'
+import { existsSync, readdirSync, realpathSync, statSync } from 'fs'
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'path'
 import { pathToFileURL } from 'url'
+import { parseByteRange } from './byte-range'
 import { getDb } from '@main/db/client'
 import { appSettings } from '@main/db/schema'
 import { formatHttpStatusMessage } from '@shared/utils/error-message'
@@ -151,15 +152,17 @@ function guessEpisodeNumber(name: string): number | null {
 }
 
 function isPathInsideRoot(targetPath: string, rootPath: string): boolean {
-  const normRoot = normalize(resolve(rootPath)).toLowerCase()
-  const normTarget = normalize(resolve(targetPath)).toLowerCase()
-  if (normTarget === normRoot) return true
-  const prefix = normRoot.endsWith('\\') || normRoot.endsWith('/')
-    ? normRoot
-    : `${normRoot}${process.platform === 'win32' ? '\\' : '/'}`
-  return normTarget.startsWith(prefix)
+  const rel = relative(rootPath, targetPath)
+  return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel)
 }
 
+// 将媒体库 ID 放在主机名中，子清单和分片按相对 URL 解析时仍能定位到授权目录。
+function localMediaUrl(source: MediaSourceConfig, filePath: string): string {
+  const path = relative(source.endpoint, filePath).split(sep).map(encodeURIComponent).join('/')
+  return `${LOCAL_MEDIA_SCHEME}://library-${source.id}/${path}`
+}
+
+const HLS_PART_EXTENSIONS = new Set(['.m4s', '.m4a', '.aac', '.vtt'])
 const pickedLocalMediaTokens = new Map<string, string>()
 
 export function authorizePickedLocalMedia(filePath: string): string {
@@ -174,50 +177,69 @@ export function authorizePickedLocalMedia(filePath: string): string {
 }
 
 export function registerLocalMediaProtocol(): void {
-  protocol.handle(LOCAL_MEDIA_SCHEME, (request) => {
+  protocol.handle(LOCAL_MEDIA_SCHEME, async (request) => {
     try {
       const url = new URL(request.url)
-      const token = url.searchParams.get('token') || ''
       let targetPath = ''
 
-      if (token) {
+      if (url.hostname === 'file') {
+        const token = url.searchParams.get('token') || ''
         const authorizedPath = pickedLocalMediaTokens.get(token)
         if (!authorizedPath) {
           return new Response('Forbidden', { status: 403 })
         }
         targetPath = authorizedPath
       } else {
-        const sourceId = url.searchParams.get('sourceId') || ''
-        const filePathParam = url.searchParams.get('path') || ''
-        if (!sourceId || !filePathParam) {
-          return new Response('Bad Request', { status: 400 })
-        }
-
         const source = listMediaSources().find(
-          (s) => s.id === sourceId && s.type === 'local'
+          (s) => s.type === 'local' && url.hostname === 'library-' + s.id
         )
         if (!source) {
           return new Response('Forbidden', { status: 403 })
         }
 
-        targetPath = resolve(filePathParam)
+        const parts = url.pathname.slice(1).split('/').map(decodeURIComponent)
+        if (parts.some((part) => !part || part === '..' || /[\\/:\x00]/.test(part))) {
+          return new Response('Forbidden', { status: 403 })
+        }
+        targetPath = resolve(source.endpoint, ...parts)
         if (!isPathInsideRoot(targetPath, source.endpoint)) {
+          return new Response('Forbidden', { status: 403 })
+        }
+        if (!existsSync(targetPath)) return new Response('Not Found', { status: 404 })
+        targetPath = realpathSync.native(targetPath)
+        if (!isPathInsideRoot(targetPath, realpathSync.native(source.endpoint))) {
           return new Response('Forbidden', { status: 403 })
         }
       }
 
       const ext = extname(targetPath).toLowerCase()
-      if (!VIDEO_EXTENSIONS.has(ext) || !existsSync(targetPath)) {
+      const file = statSync(targetPath, { throwIfNoEntry: false })
+      if (!file?.isFile() || (!VIDEO_EXTENSIONS.has(ext) && !HLS_PART_EXTENSIONS.has(ext))) {
         return new Response('Not Found', { status: 404 })
       }
 
-      const forwardHeaders: Record<string, string> = {}
-      const range = request.headers.get('range')
-      if (range) forwardHeaders['range'] = range
-
-      return net.fetch(pathToFileURL(targetPath).toString(), {
-        headers: forwardHeaders
+      const rangeHeader = request.headers.get('range')
+      const range = rangeHeader ? parseByteRange(rangeHeader, file.size) : null
+      if (rangeHeader && !range) {
+        return new Response(null, {
+          status: 416,
+          headers: { 'Content-Range': `bytes */${file.size}` }
+        })
+      }
+      const response = await net.fetch(pathToFileURL(targetPath).toString(), {
+        headers: range ? { Range: `bytes=${range.start}-${range.end}` } : {}
       })
+      if (!response.ok) return response
+      const headers = new Headers(response.headers)
+      const rendererUrl = process.env['ELECTRON_RENDERER_URL']
+      headers.set('Access-Control-Allow-Origin', rendererUrl ? new URL(rendererUrl).origin : 'file://')
+      headers.set('Accept-Ranges', 'bytes')
+      // Electron 的 file: 请求已裁剪内容，但仍返回 200，不带 Content-Range。
+      if (range) {
+        headers.set('Content-Range', `bytes ${range.start}-${range.end}/${file.size}`)
+        headers.set('Content-Length', String(range.end - range.start + 1))
+      }
+      return new Response(response.body, { status: range ? 206 : response.status, headers })
     } catch {
       return new Response('Bad Request', { status: 400 })
     }
@@ -235,6 +257,9 @@ function browseLocalSource(
   }
   if (!existsSync(current)) {
     throw new Error('目标目录不存在')
+  }
+  if (!isPathInsideRoot(realpathSync.native(current), realpathSync.native(root))) {
+    throw new Error('访问路径超出已授权的本地媒体目录')
   }
 
   const entries = readdirSync(current, { withFileTypes: true })
@@ -259,9 +284,7 @@ function browseLocalSource(
       } catch {
         // ignore stat errors
       }
-      const playUrl = `${LOCAL_MEDIA_SCHEME}://file?sourceId=${encodeURIComponent(
-        source.id
-      )}&path=${encodeURIComponent(fullPath)}`
+      const playUrl = localMediaUrl(source, fullPath)
       videos.push({
         id: fullPath,
         name: entry.name,
@@ -279,10 +302,7 @@ function browseLocalSource(
   folders.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
   videos.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
 
-  const parentPath =
-    normalize(current).toLowerCase() === normalize(root).toLowerCase()
-      ? null
-      : dirname(current)
+  const parentPath = relative(root, current) === '' ? null : dirname(current)
 
   return {
     sourceId: source.id,

@@ -3,7 +3,6 @@ import type {
   BgmCollectionItem,
   BgmCollectionType,
   BgmEpisode,
-  BgmEpisodeStatus,
   BgmSubjectDetail,
   BgmUserProfile,
   MetadataCandidate
@@ -92,24 +91,43 @@ interface BgmEpisodesResponse {
   total?: number
 }
 
+export interface BangumiSubjectSummaryMeta {
+  title: string | null
+  coverUrl: string | null
+  isNsfw: boolean
+}
+
 let cachedMeUsername: string | null = null
-const subjectTitleCache = new Map<number, string>()
+const subjectMetaCache = new Map<number, BangumiSubjectSummaryMeta>()
 
 export function clearBangumiMeCache(): void {
   cachedMeUsername = null
 }
 
-function cacheSubjectTitle(subjectId: number, title: string | undefined | null): void {
-  const cleaned = title?.trim()
-  if (subjectId > 0 && cleaned) {
-    subjectTitleCache.set(subjectId, cleaned)
+function cacheSubjectMeta(
+  subjectId: number,
+  meta: {
+    title?: string | null
+    coverUrl?: string | null
+    isNsfw?: boolean
+  }
+): void {
+  if (subjectId <= 0) return
+  const prev = subjectMetaCache.get(subjectId)
+  const title = meta.title?.trim() || prev?.title || null
+  const coverUrl = meta.coverUrl?.trim() || prev?.coverUrl || null
+  const isNsfw = typeof meta.isNsfw === 'boolean' ? meta.isNsfw : (prev?.isNsfw ?? false)
+  if (title || coverUrl) {
+    subjectMetaCache.set(subjectId, { title, coverUrl, isNsfw })
   }
 }
 
-export async function resolveBangumiSubjectTitle(subjectId: number): Promise<string | null> {
+export async function resolveBangumiSubjectMeta(
+  subjectId: number
+): Promise<BangumiSubjectSummaryMeta | null> {
   if (!Number.isFinite(subjectId) || subjectId <= 0) return null
-  const cached = subjectTitleCache.get(subjectId)
-  if (cached) return cached
+  const cached = subjectMetaCache.get(subjectId)
+  if (cached && cached.title && cached.coverUrl) return cached
 
   try {
     const item = await fetchJson<BgmSubjectItem>(`https://api.bgm.tv/v0/subjects/${subjectId}`, {
@@ -117,14 +135,28 @@ export async function resolveBangumiSubjectTitle(subjectId: number): Promise<str
       headers: buildBgmHeaders(false),
       timeoutMs: 5000
     })
-    const title = item.name_cn?.trim() || item.name?.trim() || null
-    if (title) {
-      subjectTitleCache.set(subjectId, title)
+    const title = item.name_cn?.trim() || item.name?.trim() || cached?.title || null
+    const coverUrl =
+      item.images?.large ||
+      item.images?.common ||
+      item.images?.medium ||
+      item.image ||
+      cached?.coverUrl ||
+      null
+    const isNsfw = Boolean(item.nsfw)
+    const meta: BangumiSubjectSummaryMeta = { title, coverUrl, isNsfw }
+    if (title || coverUrl) {
+      subjectMetaCache.set(subjectId, meta)
     }
-    return title
+    return meta
   } catch {
-    return null
+    return cached ?? null
   }
+}
+
+export async function resolveBangumiSubjectTitle(subjectId: number): Promise<string | null> {
+  const meta = await resolveBangumiSubjectMeta(subjectId)
+  return meta?.title ?? null
 }
 
 export async function fetchBangumiMe(tokenOverride?: string): Promise<BgmUserProfile | null> {
@@ -330,7 +362,15 @@ export async function searchBangumiAnime(
     }
   )
 
-  return (data.data ?? []).map(mapAnimeSubject)
+  return (data.data ?? []).map((item) => {
+    const mapped = mapAnimeSubject(item)
+    cacheSubjectMeta(mapped.id, {
+      title: mapped.nameCn || mapped.name,
+      coverUrl: mapped.coverUrl,
+      isNsfw: mapped.isNsfw
+    })
+    return mapped
+  })
 }
 
 export async function getBangumiAnimeCollections(
@@ -350,7 +390,11 @@ export async function getBangumiAnimeCollections(
     .filter((item): item is BgmCollectionRawItem & { subject: BgmSubjectItem } => Boolean(item.subject))
     .map((item) => {
       const mapped = mapAnimeSubject(item.subject)
-      cacheSubjectTitle(item.subject_id, mapped.nameCn || mapped.name)
+      cacheSubjectMeta(item.subject_id, {
+        title: mapped.nameCn || mapped.name,
+        coverUrl: mapped.coverUrl,
+        isNsfw: mapped.isNsfw
+      })
       return {
         subjectId: item.subject_id,
         type: item.type,
@@ -411,34 +455,22 @@ export async function getBangumiSubjectDetail(subjectId: number): Promise<BgmSub
       nameCn: ep.name_cn?.trim() || ep.name || `第 ${ep.sort} 话`,
       airdate: ep.airdate ?? '',
       duration: ep.duration ?? '',
-      type: ep.type ?? 0,
-      watchedStatus: 0 as BgmEpisodeStatus
+      type: ep.type ?? 0
     }))
     .sort((a, b) => a.type - b.type || a.sort - b.sort)
 
   const mappedSubject = mapAnimeSubject(subjectRaw)
-  cacheSubjectTitle(subjectId, mappedSubject.nameCn || mappedSubject.name)
+  cacheSubjectMeta(subjectId, {
+    title: mappedSubject.nameCn || mappedSubject.name,
+    coverUrl: mappedSubject.coverUrl,
+    isNsfw: mappedSubject.isNsfw
+  })
 
   return {
     subject: mappedSubject,
     episodes,
     collectionType
   }
-}
-
-export async function updateBangumiEpisodeStatus(
-  episodeId: number,
-  status: BgmEpisodeStatus
-): Promise<void> {
-  await fetchNoContent(
-    `https://api.bgm.tv/v0/users/-/collections/-/episodes/${episodeId}`,
-    {
-      method: 'PUT',
-      headers: buildBgmHeaders(true),
-      body: JSON.stringify({ type: status }),
-      timeoutMs: 10000
-    }
-  )
 }
 
 export async function updateBangumiCollectionType(

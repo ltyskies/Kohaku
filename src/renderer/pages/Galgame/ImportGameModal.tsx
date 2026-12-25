@@ -137,24 +137,27 @@ export function ImportGameModal({
   return (
     <ModalOverlay onClose={onClose} closeDisabled={submitting}>
       <div className="kohaku-modal flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden">
-        <div className="flex items-center justify-between border-b border-[var(--glass-border)] px-6 py-4">
-          <h2 className="text-base font-semibold text-[var(--text-primary)]">导入本地游戏</h2>
+        <div className="flex items-center justify-between gap-4 border-b border-[var(--glass-border)] px-6 py-5">
+          <h2 className="text-[length:var(--fs-h2)] leading-snug font-semibold text-[var(--text-primary)]">
+            导入本地游戏
+          </h2>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[var(--r-sm)] text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            title="关闭"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-6">
+        <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
           {/* 快捷选择入口 */}
           <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
               onClick={() => void handlePickExe()}
-              className="ui-btn-secondary flex items-center justify-center gap-2 rounded-xl px-3.5 py-3 text-xs font-medium cursor-pointer"
+              className="ui-btn-secondary flex items-center justify-center gap-2 rounded-[var(--r-sm)] px-3.5 py-3 text-[length:var(--fs-label)] font-medium cursor-pointer"
             >
               <FileCode2 className="h-4 w-4 text-[var(--accent-color)]" />
               选择游戏主程序
@@ -162,7 +165,7 @@ export function ImportGameModal({
             <button
               type="button"
               onClick={() => void handlePickFolder()}
-              className="ui-btn-secondary flex items-center justify-center gap-2 rounded-xl px-3.5 py-3 text-xs font-medium cursor-pointer"
+              className="ui-btn-secondary flex items-center justify-center gap-2 rounded-[var(--r-sm)] px-3.5 py-3 text-[length:var(--fs-label)] font-medium cursor-pointer"
             >
               <FolderOpen className="h-4 w-4 text-[var(--accent-color)]" />
               选择游戏文件夹
@@ -170,7 +173,7 @@ export function ImportGameModal({
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+            <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
               游戏标题 *
             </label>
             <input
@@ -183,7 +186,7 @@ export function ImportGameModal({
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+            <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
               游戏主程序 *
             </label>
             <input
@@ -191,11 +194,11 @@ export function ImportGameModal({
               value={exePath}
               onChange={(e) => setExePath(e.target.value)}
               placeholder="D:\Games\Tsukihime\Tsukihime.exe"
-              className="ui-input w-full px-3 py-2 text-xs font-mono"
+              className="ui-input w-full px-3 py-2 text-[length:var(--fs-label)] font-mono"
             />
             {candidates.length > 1 && (
               <div className="mt-2">
-                <span className="text-[11px] text-[var(--text-muted)]">
+                <span className="text-xs text-[var(--text-muted)]">
                   检测到多个启动程序，可点击切换：
                 </span>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -208,7 +211,7 @@ export function ImportGameModal({
                         type="button"
                         onClick={() => setExePath(c)}
                         className={cn(
-                          'rounded-lg px-2.5 py-1 text-[11px] transition cursor-pointer',
+                          'rounded-[var(--r-sm)] px-2.5 py-1 text-xs transition cursor-pointer',
                           active ? 'accent-btn' : 'ui-btn-secondary'
                         )}
                       >
@@ -223,7 +226,7 @@ export function ImportGameModal({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+              <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
                 游戏文件夹（可选）
               </label>
               <input
@@ -231,18 +234,18 @@ export function ImportGameModal({
                 value={workDir}
                 onChange={(e) => setWorkDir(e.target.value)}
                 placeholder="留空默认取主程序所在目录"
-                className="ui-input w-full px-3 py-2 text-xs font-mono"
+                className="ui-input w-full px-3 py-2 text-[length:var(--fs-label)] font-mono"
               />
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+              <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
                 游玩状态
               </label>
               <select
                 value={playStatus}
                 onChange={(e) => setPlayStatus(e.target.value as GamePlayStatus)}
-                className="ui-input w-full px-3 py-2 text-xs"
+                className="ui-input w-full px-3 py-2 text-sm"
               >
                 {(Object.keys(PLAY_STATUS_LABELS) as GamePlayStatus[]).map((status) => (
                   <option key={status} value={status}>
@@ -254,7 +257,7 @@ export function ImportGameModal({
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+            <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
               存档文件夹（可选，用于一键备份存档）
             </label>
             <div className="flex gap-2">
@@ -263,12 +266,12 @@ export function ImportGameModal({
                 value={saveDir}
                 onChange={(e) => setSaveDir(e.target.value)}
                 placeholder="可稍后再设置"
-                className="ui-input min-w-0 flex-1 px-3 py-2 text-xs font-mono"
+                className="ui-input min-w-0 flex-1 px-3 py-2 text-[length:var(--fs-label)] font-mono"
               />
               <button
                 type="button"
                 onClick={() => void handlePickSaveDir()}
-                className="ui-btn-secondary rounded-lg px-3.5 py-2 text-xs font-medium cursor-pointer"
+                className="ui-btn-secondary rounded-[var(--r-sm)] px-3.5 py-2 text-[length:var(--fs-label)] font-medium cursor-pointer"
               >
                 浏览
               </button>
@@ -277,7 +280,7 @@ export function ImportGameModal({
 
           {groups.length > 0 && (
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+              <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
                 加入分组
               </label>
               <div className="flex flex-wrap gap-2">
@@ -289,7 +292,7 @@ export function ImportGameModal({
                       type="button"
                       onClick={() => toggleGroup(g.id)}
                       className={cn(
-                        'rounded-full px-3 py-1 text-xs transition cursor-pointer',
+                        'rounded-full px-3 py-1 text-[length:var(--fs-label)] transition cursor-pointer',
                         active ? 'accent-btn' : 'ui-btn-secondary'
                       )}
                     >
@@ -301,7 +304,7 @@ export function ImportGameModal({
             </div>
           )}
 
-          <div className="flex flex-col gap-2.5 pt-1 text-xs text-[var(--text-secondary)]">
+          <div className="flex flex-col gap-2.5 pt-1 text-[length:var(--fs-label)] text-[var(--text-secondary)]">
             <label className="flex cursor-pointer items-center gap-2">
               <input
                 type="checkbox"
@@ -328,7 +331,7 @@ export function ImportGameModal({
           <button
             type="button"
             onClick={onClose}
-            className="ui-btn-secondary rounded-lg px-4 py-2 text-xs cursor-pointer"
+            className="ui-btn-secondary rounded-[var(--r-sm)] px-4 py-2 text-[length:var(--fs-label)] cursor-pointer"
           >
             取消
           </button>
@@ -336,7 +339,7 @@ export function ImportGameModal({
             type="button"
             disabled={submitting}
             onClick={() => void handleSubmit()}
-            className="accent-btn rounded-lg px-5 py-2 text-xs shadow-sm cursor-pointer"
+            className="accent-btn rounded-[var(--r-sm)] px-5 py-2 text-[length:var(--fs-label)] shadow-sm cursor-pointer"
           >
             {submitting ? '导入中...' : '确认导入'}
           </button>

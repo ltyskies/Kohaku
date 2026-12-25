@@ -25,7 +25,6 @@ interface PlayerStoreState {
   minimizePlayer: () => void
   restorePlayer: () => void
   closePlayer: () => void
-  clearMediaTarget: () => void
   setDanmakuTimeOffsetSec: (offsetSec: number) => void
 }
 
@@ -69,15 +68,6 @@ export const usePlayerStore = create<PlayerStoreState>((set) => ({
   },
 
   closePlayer: () =>
-    set((state) => ({
-      playKey: state.playKey + 1,
-      mediaTarget: null,
-      isOpen: false,
-      isMinimized: false,
-      danmakuTimeOffsetSec: 0
-    })),
-
-  clearMediaTarget: () =>
     set((state) => ({
       playKey: state.playKey + 1,
       mediaTarget: null,

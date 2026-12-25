@@ -1,4 +1,4 @@
-import { spawn } from 'child_process'
+import { spawn, type ChildProcess } from 'child_process'
 import { existsSync } from 'fs'
 import { basename, dirname } from 'path'
 import { getSettingsBundle } from '@main/services/settings'
@@ -44,6 +44,35 @@ function parseCommandArgs(raw: string): string[] {
   return args
 }
 
+function startProcess(
+  label: string,
+  command: string,
+  args: string[],
+  cwd: string
+): Promise<ChildProcess> {
+  return new Promise((resolve, reject) => {
+    const failed = (cause: unknown) => {
+      reject(new Error(`${label}启动失败，请检查程序路径和运行权限`, { cause }))
+    }
+    try {
+      const child = spawn(command, args, {
+        cwd,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false
+      })
+      // 创建失败时只发 error，不会发 spawn。辅助程序也必须监听此事件。
+      child.once('error', failed)
+      child.once('spawn', () => {
+        child.unref()
+        resolve(child)
+      })
+    } catch (error) {
+      failed(error)
+    }
+  })
+}
+
 async function ensureMagpieStarted(magpiePath: string): Promise<void> {
   const trimmed = magpiePath.trim()
   if (!trimmed || !existsSync(trimmed)) {
@@ -52,26 +81,40 @@ async function ensureMagpieStarted(magpiePath: string): Promise<void> {
 
   const running = await queryRunningProcessNames()
   const magpieName = basename(trimmed).toLowerCase()
-  if (running.has(magpieName)) {
+  if (running?.has(magpieName)) {
     return
   }
 
-  const magpieChild = spawn(trimmed, [], {
-    cwd: dirname(trimmed),
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: false
-  })
-  magpieChild.unref()
+  await startProcess('Magpie', trimmed, [], dirname(trimmed))
 }
 
-export async function launchGame(gameId: string): Promise<RunningGameState> {
+const launching = new Set<string>()
+
+export function isGameBusy(gameId: string): boolean {
+  return launching.has(gameId) || isGameRunning(gameId)
+}
+
+export async function launchGame(
+  gameId: string,
+  onEarlyExit: (title: string) => void
+): Promise<RunningGameState> {
+  if (isGameBusy(gameId)) {
+    throw new Error('该游戏正在启动或运行中')
+  }
+  launching.add(gameId)
+  try {
+    return await startGame(gameId, onEarlyExit)
+  } finally {
+    launching.delete(gameId)
+  }
+}
+
+async function startGame(
+  gameId: string,
+  onEarlyExit: (title: string) => void
+): Promise<RunningGameState> {
   const game = getGameById(gameId)
   if (!game) throw new Error('未找到对应的游戏记录')
-
-  if (isGameRunning(gameId)) {
-    throw new Error('该游戏正在运行与计时中')
-  }
 
   if (!existsSync(game.exePath)) {
     throw new Error('找不到游戏主程序，可能已被移动或删除')
@@ -82,16 +125,12 @@ export async function launchGame(gameId: string): Promise<RunningGameState> {
     game.workDir && existsSync(game.workDir) ? game.workDir : dirname(game.exePath)
   const extraArgs = parseCommandArgs(game.launchConfig.extraArgs)
 
-  if (game.launchConfig.useMagpie) {
-    await ensureMagpieStarted(tools.magpiePath)
-  }
-
   const monitoredProcName =
     game.monitorProcName?.trim() || basename(game.exePath)
 
   let command = game.exePath
   let spawnArgs = extraArgs
-  let spawnCwd = workDir
+  let label = '游戏'
   let forcePoll = Boolean(game.monitorProcName?.trim())
 
   if (game.launchConfig.mode === 'locale_emulator') {
@@ -103,7 +142,7 @@ export async function launchGame(gameId: string): Promise<RunningGameState> {
     }
 
     command = lePath
-    spawnCwd = workDir
+    label = 'Locale Emulator'
     const profile = game.launchConfig.leProfile.trim()
     spawnArgs = profile
       ? ['-runas', profile, game.exePath, ...extraArgs]
@@ -112,20 +151,18 @@ export async function launchGame(gameId: string): Promise<RunningGameState> {
     forcePoll = true
   }
 
-  const child = spawn(command, spawnArgs, {
-    cwd: spawnCwd,
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: false
-  })
+  if (game.launchConfig.useMagpie) {
+    await ensureMagpieStarted(tools.magpiePath)
+  }
+  const child = await startProcess(label, command, spawnArgs, workDir)
 
-  child.unref()
-
+  const title = game.customName || game.title
   return trackLaunchedGame({
     gameId: game.id,
-    title: game.customName || game.title,
+    title,
     child,
     monitoredProcName,
-    forcePoll
+    forcePoll,
+    onEarlyExit: () => onEarlyExit(title)
   })
 }

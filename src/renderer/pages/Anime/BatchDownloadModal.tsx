@@ -437,13 +437,13 @@ export function BatchDownloadModal({
     <ModalOverlay onClose={onClose} closeDisabled={submitting}>
       <div className="kohaku-modal flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden">
         {/* 顶栏 */}
-        <div className="flex items-start justify-between gap-4 border-b border-[var(--glass-border)] px-6 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--glass-border)] px-6 py-5">
           <div className="min-w-0">
-            <h2 className="flex items-center gap-2 text-base font-bold text-[var(--text-primary)]">
+            <h2 className="flex items-center gap-2 text-[length:var(--fs-h2)] leading-snug font-semibold text-[var(--text-primary)]">
               <Download className="h-4 w-4 text-[var(--accent-color)]" />
               选择下载片源
             </h2>
-            <p className="mt-1 truncate text-xs text-[var(--text-muted)]">
+            <p className="mt-1 truncate text-[length:var(--fs-label)] text-[var(--text-muted)]">
               {primaryTitle} · 已选 {formatEpisodeCompactSummary(sortedEpisodes)}
             </p>
           </div>
@@ -451,7 +451,7 @@ export function BatchDownloadModal({
             type="button"
             disabled={submitting}
             onClick={onClose}
-            className="ui-btn-secondary cursor-pointer rounded-xl p-1.5"
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[var(--r-sm)] text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
             title="关闭"
           >
             <X className="h-4 w-4" />
@@ -459,15 +459,15 @@ export function BatchDownloadModal({
         </div>
 
         {/* 主体滚动区 */}
-        <div className="flex-1 space-y-4 overflow-y-auto px-6 py-4">
+        <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
           {/* 下载目录 */}
-          <div className="glass-subtle flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 text-xs">
+          <div className="rounded-[var(--r-md)] bg-[var(--surface-subtle)] flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 text-[length:var(--fs-label)]">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <FolderOpen className="h-4 w-4 shrink-0 text-[var(--accent-color)]" />
               <span className="shrink-0 text-[var(--text-secondary)]">保存至</span>
               <span
                 title={saveDir}
-                className="min-w-0 truncate font-mono text-[11px] text-[var(--text-primary)]"
+                className="min-w-0 truncate font-mono text-xs text-[var(--text-primary)]"
               >
                 {saveDir || '正在读取默认下载目录...'}
               </span>
@@ -475,7 +475,7 @@ export function BatchDownloadModal({
             <button
               type="button"
               onClick={() => void handlePickSaveDir()}
-              className="ui-btn-secondary shrink-0 cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium"
+              className="ui-btn-secondary shrink-0 cursor-pointer rounded-[var(--r-sm)] px-2.5 py-1 text-[length:var(--fs-label)] font-medium"
             >
               更改目录
             </button>
@@ -491,7 +491,7 @@ export function BatchDownloadModal({
                     key={src.id}
                     type="button"
                     onClick={() => toggleSource(src.id)}
-                    className={`cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                    className={`cursor-pointer rounded-[var(--r-sm)] px-2.5 py-1 text-[length:var(--fs-label)] font-medium transition ${
                       active ? 'accent-pill' : 'ui-btn-secondary'
                     }`}
                   >
@@ -512,14 +512,14 @@ export function BatchDownloadModal({
                     if (e.key === 'Enter') void runSearch(queryText, enabledSources)
                   }}
                   placeholder="输入番剧关键词重新搜索..."
-                  className="ui-input w-full py-1.5 pr-2.5 pl-8 text-xs"
+                  className="ui-input w-full py-1.5 pr-2.5 pl-8 text-[length:var(--fs-label)]"
                 />
               </div>
               <button
                 type="button"
                 disabled={searching}
                 onClick={() => void runSearch(queryText, enabledSources)}
-                className="ui-btn-secondary flex shrink-0 cursor-pointer items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium"
+                className="ui-btn-secondary flex shrink-0 cursor-pointer items-center gap-1 rounded-[var(--r-sm)] px-3 py-1.5 text-[length:var(--fs-label)] font-medium"
               >
                 {searching ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -532,7 +532,7 @@ export function BatchDownloadModal({
           </div>
 
           {/* 一键按字幕组 / 画质 / 语言 / 格式统一选源 */}
-          <div className="glass-subtle space-y-2.5 p-3.5 text-xs">
+          <div className="rounded-[var(--r-md)] bg-[var(--surface-subtle)] space-y-2.5 p-3.5 text-xs">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="mr-1 shrink-0 font-medium text-[var(--text-secondary)]">
                 字幕组
@@ -540,7 +540,7 @@ export function BatchDownloadModal({
               <button
                 type="button"
                 onClick={() => applyBatchPreference(() => setSelectedSubgroup('ALL'))}
-                className={`cursor-pointer rounded-md px-2.5 py-1 text-xs transition ${
+                className={`cursor-pointer rounded-[var(--r-sm)] px-2.5 py-1 text-xs transition ${
                   selectedSubgroup === 'ALL'
                     ? 'accent-btn'
                     : 'bg-[var(--surface-chip)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'
@@ -553,7 +553,7 @@ export function BatchDownloadModal({
                   key={sg.name}
                   type="button"
                   onClick={() => applyBatchPreference(() => setSelectedSubgroup(sg.name))}
-                  className={`cursor-pointer rounded-md px-2.5 py-1 text-xs transition ${
+                  className={`cursor-pointer rounded-[var(--r-sm)] px-2.5 py-1 text-xs transition ${
                     selectedSubgroup === sg.name
                       ? 'accent-btn'
                       : 'bg-[var(--surface-chip)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'
@@ -563,7 +563,7 @@ export function BatchDownloadModal({
                 </button>
               ))}
               {subgroupStats.length === 0 && !searching && (
-                <span className="text-[11px] text-[var(--text-muted)]">
+                <span className="text-xs text-[var(--text-muted)]">
                   暂无可分组字幕组，可尝试修改关键词搜索
                 </span>
               )}
@@ -576,7 +576,7 @@ export function BatchDownloadModal({
                   <button
                     type="button"
                     onClick={() => applyBatchPreference(() => setSelectedResolution('ALL'))}
-                    className={`cursor-pointer rounded-md px-2 py-0.5 text-xs transition ${
+                    className={`cursor-pointer rounded-[var(--r-sm)] px-2 py-0.5 text-xs transition ${
                       selectedResolution === 'ALL'
                         ? 'accent-pill font-medium'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -589,7 +589,7 @@ export function BatchDownloadModal({
                       key={r}
                       type="button"
                       onClick={() => applyBatchPreference(() => setSelectedResolution(r))}
-                      className={`cursor-pointer rounded-md px-2 py-0.5 text-xs transition ${
+                      className={`cursor-pointer rounded-[var(--r-sm)] px-2 py-0.5 text-xs transition ${
                         selectedResolution === r
                           ? 'accent-btn'
                           : 'bg-[var(--surface-chip)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'
@@ -607,7 +607,7 @@ export function BatchDownloadModal({
                   <button
                     type="button"
                     onClick={() => applyBatchPreference(() => setSelectedLang('ALL'))}
-                    className={`cursor-pointer rounded-md px-2 py-0.5 text-xs transition ${
+                    className={`cursor-pointer rounded-[var(--r-sm)] px-2 py-0.5 text-xs transition ${
                       selectedLang === 'ALL'
                         ? 'accent-pill font-medium'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -620,7 +620,7 @@ export function BatchDownloadModal({
                       key={lang}
                       type="button"
                       onClick={() => applyBatchPreference(() => setSelectedLang(lang))}
-                      className={`cursor-pointer rounded-md px-2 py-0.5 text-xs transition ${
+                      className={`cursor-pointer rounded-[var(--r-sm)] px-2 py-0.5 text-xs transition ${
                         selectedLang === lang
                           ? 'accent-btn'
                           : 'bg-[var(--surface-chip)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]'
@@ -639,7 +639,7 @@ export function BatchDownloadModal({
                     key={fmt}
                     type="button"
                     onClick={() => applyBatchPreference(() => setSelectedFormat(fmt))}
-                    className={`cursor-pointer rounded-md px-2 py-0.5 text-xs uppercase transition ${
+                    className={`cursor-pointer rounded-[var(--r-sm)] px-2 py-0.5 text-xs uppercase transition ${
                       selectedFormat === fmt
                         ? fmt === 'ALL'
                           ? 'accent-pill font-medium'
@@ -656,7 +656,7 @@ export function BatchDownloadModal({
 
           {/* 缺失提示 + 一键补搜 */}
           {missingAssignments.length > 0 && (
-            <div className="ui-badge-warning flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs">
+            <div className="ui-badge-warning flex flex-wrap items-center justify-between gap-2 rounded-[var(--r-md)] px-3.5 py-2.5 text-[length:var(--fs-label)]">
               <span className="flex items-center gap-1.5">
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 有 {missingAssignments.length} 集在当前片源池中尚未匹配到资源
@@ -665,7 +665,7 @@ export function BatchDownloadModal({
                 type="button"
                 disabled={supplementing}
                 onClick={() => void handleSupplementAllMissing()}
-                className="accent-btn flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1 text-xs"
+                className="accent-btn flex cursor-pointer items-center gap-1.5 rounded-[var(--r-sm)] px-3 py-1 text-xs"
               >
                 {supplementing ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -678,23 +678,23 @@ export function BatchDownloadModal({
           )}
 
           {/* 逐集片源确认列表 */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs">
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between text-[length:var(--fs-label)]">
               <span className="font-semibold text-[var(--text-primary)]">
                 分集片源预览（可逐集微调）
               </span>
-              <span className="text-[var(--text-muted)]">
+              <span className="text-xs text-[var(--text-muted)]">
                 已匹配 {matchedAssignments.length} / {sortedEpisodes.length} 集
               </span>
             </div>
 
             {searching && pool.length === 0 ? (
-              <div className="flex items-center justify-center gap-2 py-10 text-xs text-[var(--text-muted)]">
+              <div className="flex items-center justify-center gap-2 py-10 text-sm text-[var(--text-muted)]">
                 <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-color)]" />
                 正在搜索可用下载片源...
               </div>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {episodeAssignments.map(({ ep, candidates, chosen, skipped }) => {
                   const epLabel = ep.type === 0 ? `第 ${ep.sort} 集` : `SP ${ep.sort}`
                   const selectValue = skipped ? SKIP_VALUE : (chosen?.id ?? SKIP_VALUE)
@@ -703,18 +703,18 @@ export function BatchDownloadModal({
                   return (
                     <div
                       key={ep.id}
-                      className="flex flex-col gap-2 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-subtle)] p-3 sm:flex-row sm:items-center sm:justify-between"
+                      className="flex flex-col gap-2 rounded-[var(--r-md)] bg-[var(--surface-subtle)] p-3 sm:flex-row sm:items-center sm:justify-between"
                     >
                       <div className="min-w-0 sm:w-44 sm:shrink-0">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                        <div className="flex items-center gap-1.5 text-[length:var(--fs-label)] font-semibold text-[var(--text-primary)]">
                           <span>{epLabel}</span>
                           {chosen?.isCollection && (
-                            <span className="accent-pill rounded px-1.5 py-0.2 text-[10px]">
+                            <span className="accent-pill rounded-[var(--r-sm)] px-1.5 py-0.5 text-xs">
                               合集单下
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
+                        <div className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
                           {ep.nameCn || ep.name || '正片'}
                         </div>
                       </div>
@@ -729,7 +729,7 @@ export function BatchDownloadModal({
                                 [ep.id]: e.target.value
                               }))
                             }
-                            className="ui-input min-w-0 flex-1 px-2.5 py-1.5 text-xs"
+                            className="ui-input min-w-0 flex-1 px-2.5 py-1.5 text-[length:var(--fs-label)]"
                           >
                             <option value={SKIP_VALUE}>跳过本集（不下载）</option>
                             {candidates.slice(0, 40).map((cand) => {
@@ -750,13 +750,13 @@ export function BatchDownloadModal({
                             })}
                           </select>
                         ) : (
-                          <div className="flex flex-1 items-center justify-between gap-2 rounded-lg border border-dashed border-[var(--glass-border-strong)] px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
+                          <div className="flex flex-1 items-center justify-between gap-2 rounded-[var(--r-sm)] bg-[var(--surface-input)] px-3 py-1.5 text-xs text-[var(--text-muted)]">
                             <span>暂无匹配片源</span>
                             <button
                               type="button"
                               disabled={isSup || supplementing}
                               onClick={() => void handleSupplementSingleEp(ep)}
-                              className="cursor-pointer font-medium text-[var(--accent-color)] hover:underline disabled:opacity-50"
+                              className="cursor-pointer font-medium text-[var(--accent-text)] hover:underline disabled:opacity-50"
                             >
                               {isSup ? '补搜中...' : '单独补搜'}
                             </button>
@@ -773,7 +773,7 @@ export function BatchDownloadModal({
 
         {/* 底部操作栏 */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--glass-border)] px-6 py-4">
-          <div className="min-w-0 text-[11px] text-[var(--text-muted)]">
+          <div className="min-w-0 text-xs text-[var(--text-muted)]">
             {hasSharedCollection
               ? '所选集数命中同一合集包，将自动合并为单个任务并只下载勾选的剧集'
               : `将在后台同时下载最多 2 个任务，自动保存至目标文件夹`}
@@ -784,7 +784,7 @@ export function BatchDownloadModal({
               type="button"
               disabled={matchedAssignments.length === 0}
               onClick={() => void handleCopyAllLinks()}
-              className="ui-btn-secondary flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium"
+              className="ui-btn-secondary flex cursor-pointer items-center gap-1.5 rounded-[var(--r-sm)] px-3 py-2 text-[length:var(--fs-label)] font-medium"
               title="复制已匹配集数的磁力或种子链接"
             >
               {copiedLinks ? (
@@ -799,7 +799,7 @@ export function BatchDownloadModal({
               type="button"
               disabled={submitting}
               onClick={onClose}
-              className="ui-btn-secondary cursor-pointer rounded-xl px-4 py-2 text-xs font-medium"
+              className="ui-btn-secondary cursor-pointer rounded-[var(--r-sm)] px-4 py-2 text-[length:var(--fs-label)] font-medium"
             >
               取消
             </button>
@@ -808,7 +808,7 @@ export function BatchDownloadModal({
               type="button"
               disabled={submitting || matchedAssignments.length === 0}
               onClick={() => void handleStartBatchDownload()}
-              className="accent-btn flex cursor-pointer items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-semibold shadow-sm"
+              className="accent-btn flex cursor-pointer items-center gap-1.5 rounded-[var(--r-sm)] px-5 py-2 text-[length:var(--fs-label)] font-semibold shadow-sm"
             >
               {submitting ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

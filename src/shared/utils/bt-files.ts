@@ -5,7 +5,7 @@ const EXTRA = /(?:^|[^a-z0-9])(?:ncop|nced|pv|cm|sample|menu|creditless)\d*(?![a
 
 function isExcludedEpisodeNumber(num: number): boolean {
   return !Number.isFinite(num) || num < 0 || num >= 1980 ||
-    [480, 720, 1080, 264, 265].includes(num)
+    [480, 720, 1080].includes(num)
 }
 
 export function parseEpisodeGuess(title: string): {
@@ -23,9 +23,10 @@ export function parseEpisodeGuess(title: string): {
     return { episodeSort: null, isCollection: true }
   }
 
+  // 按集数标记和分隔符识别 264、265，避免把 H.264、x265 当成集数。
   const patterns = [
     /第\s*(\d+(?:\.\d+)?)\s*[话話集]/g,
-    /(?:^|[\s\[【(\-_.])(?:S\d{1,2}E|EP?)(\d+(?:\.\d+)?)(?:v\d+)?(?=[\s\]】)\-_.]|$)/gi,
+    /(?:^|[\s\[【(\-_.])(?:S\d{1,2}E|EP?)(\d+(?:\.\d+)?)(?:v\d+)?(?=[\s\[【(\]】)\-_.]|$)/gi,
     /\s[-–—]\s*(\d{1,4}(?:\.\d+)?)(?:v\d+)?(?=[\s\[【(_.】\]]|$)/gi,
     /[\[【](\d{1,4}(?:\.\d+)?)(?:v\d+)?[\]】]/gi,
     /^(\d{1,4}(?:\.\d+)?)(?:v\d+)?$/gi

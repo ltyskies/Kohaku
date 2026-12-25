@@ -1,8 +1,11 @@
 import { desc } from 'drizzle-orm'
 import { getDb } from '@main/db/client'
 import { animeWatchHistory, games, gameSessions } from '@main/db/schema'
-import { getLocalWatchedThreshold, getWatchStats } from '@main/services/anime/history'
-import { resolveBangumiSubjectTitle } from '@main/services/api/bangumi'
+import { formatLocalDate, getLocalWatchedThreshold, getWatchStats } from '@main/services/anime/history'
+import {
+  resolveBangumiSubjectMeta,
+  type BangumiSubjectSummaryMeta
+} from '@main/services/api/bangumi'
 import type {
   DashboardSummary,
   GamePlayStatus,
@@ -10,13 +13,6 @@ import type {
   RecentAnimeItem,
   RecentGameItem
 } from '@shared/types'
-
-function formatLocalDate(date: Date): string {
-  const y = date.getFullYear()
-  const m = String(date.getMonth() + 1).padStart(2, '0')
-  const d = String(date.getDate()).padStart(2, '0')
-  return `${y}-${m}-${d}`
-}
 
 function formatLocalMonth(date: Date): string {
   const y = date.getFullYear()
@@ -98,13 +94,12 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
   }
 
   for (const history of allWatchHistory) {
-    const { watchedSec, watchedAt, completedAt } = getWatchStats(history, threshold)
-    const sec = Math.round(watchedSec)
-    totalAnimeWatchSec += sec
-    if (sec > 0) {
-      const date = new Date(watchedAt)
-      activeDateSet.add(formatLocalDate(date))
-      addMonthBucket(formatLocalMonth(date), 0, sec, 0)
+    const { watchedByDay, completedAt } = getWatchStats(history, threshold)
+    for (const [day, sec] of Object.entries(watchedByDay)) {
+      if (sec <= 0) continue
+      totalAnimeWatchSec += sec
+      activeDateSet.add(day)
+      addMonthBucket(day.slice(0, 7), 0, sec, 0)
     }
     if (completedAt !== null) {
       totalAnimeEpisodesWatched++
@@ -180,12 +175,13 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
       if (bTime !== aTime) return bTime - aTime
       return (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
     })
-    .slice(0, 6)
+    .slice(0, 10)
     .map((g) => ({
       id: g.id,
       title: g.title,
       customName: g.customName,
       coverPath: g.coverPath,
+      bgPath: g.bgPath,
       isNsfw: g.isNsfw === 1,
       playStatus: normalizePlayStatus(g.playStatus),
       totalPlaytimeSec: g.totalPlaytimeSec,
@@ -193,26 +189,40 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
       developer: g.developer
     }))
 
-  // 7. 最近观看的番剧（并发解析 Bangumi 番剧名并走内存缓存）
-  const recentRawAnime = allWatchHistory.slice(0, 6)
-  const uniqueSubjectIds = Array.from(new Set(recentRawAnime.map((h) => h.bangumiSubjectId)))
-  const resolvedEntries = await Promise.all(
-    uniqueSubjectIds.map(async (id) => [id, await resolveBangumiSubjectTitle(id)] as const)
-  )
-  const subjectTitleMap = new Map<number, string | null>(resolvedEntries)
+  // 7. 最近观看的番剧（按番剧去重取最新集数，并发解析 Bangumi 标题与封面并走内存缓存）
+  const seenSubjects = new Set<number>()
+  const recentRawAnime: typeof allWatchHistory = []
+  for (const row of allWatchHistory) {
+    if (seenSubjects.has(row.bangumiSubjectId)) continue
+    seenSubjects.add(row.bangumiSubjectId)
+    recentRawAnime.push(row)
+    if (recentRawAnime.length >= 8) break
+  }
 
-  const recentAnime: RecentAnimeItem[] = recentRawAnime.map((h) => ({
-    bangumiSubjectId: h.bangumiSubjectId,
-    subjectTitle: subjectTitleMap.get(h.bangumiSubjectId) ?? null,
-    episodeId: h.episodeId,
-    episodeSort: h.episodeSort,
-    lastSourceId: h.lastSourceId,
-    lastChannel: h.lastChannel,
-    positionSec: h.positionSec,
-    durationSec: h.durationSec,
-    syncedToBgm: h.syncedToBgm === 1,
-    updatedAt: h.updatedAt
-  }))
+  const resolvedEntries = await Promise.all(
+    recentRawAnime.map(
+      async (h) => [h.bangumiSubjectId, await resolveBangumiSubjectMeta(h.bangumiSubjectId)] as const
+    )
+  )
+  const subjectMetaMap = new Map<number, BangumiSubjectSummaryMeta | null>(resolvedEntries)
+
+  const recentAnime: RecentAnimeItem[] = recentRawAnime.map((h) => {
+    const meta = subjectMetaMap.get(h.bangumiSubjectId)
+    return {
+      bangumiSubjectId: h.bangumiSubjectId,
+      subjectTitle: meta?.title ?? null,
+      coverUrl: meta?.coverUrl ?? null,
+      isNsfw: meta?.isNsfw ?? false,
+      episodeId: h.episodeId,
+      episodeSort: h.episodeSort,
+      lastSourceId: h.lastSourceId,
+      lastChannel: h.lastChannel,
+      positionSec: h.positionSec,
+      durationSec: h.durationSec,
+      syncedToBgm: h.syncedToBgm === 1,
+      updatedAt: h.updatedAt
+    }
+  })
 
   return {
     totalGames,

@@ -49,7 +49,14 @@ function viewedSeconds(position: number, duration: number): number {
   return Math.max(0, duration > 0 ? Math.min(position, duration) : position)
 }
 
-// 旧库的新增列为空。首次读取沿用原统计口径，在覆盖断点之前保存历史值。
+export function formatLocalDate(date: Date): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+// 旧库没有逐日明细，沿用原统计日期与总量，在下次保存断点时一并写入。
 export function getWatchStats(row: HistoryRow, threshold: number) {
   const synced = row.syncedToBgm === 1
   const watchedSec = row.watchedSec ?? (
@@ -62,7 +69,11 @@ export function getWatchStats(row: HistoryRow, threshold: number) {
       ? row.updatedAt
       : null
   )
-  return { watchedSec, watchedAt: row.watchedAt ?? row.updatedAt, completedAt }
+  const watchedAt = row.watchedAt ?? row.updatedAt
+  const watchedByDay = row.watchedByDay ?? (
+    watchedSec > 0 ? { [formatLocalDate(new Date(watchedAt))]: Math.round(watchedSec) } : {}
+  )
+  return { watchedSec, watchedAt, watchedByDay, completedAt }
 }
 
 export function listWatchHistory(
@@ -142,6 +153,14 @@ export async function saveWatchProgress(
   const threshold = getLocalWatchedThreshold()
   const previous = existing ? getWatchStats(existing, threshold) : null
   const seconds = viewedSeconds(safePos, safeDur)
+  const watchedSec = Math.max(previous?.watchedSec ?? 0, seconds)
+  const watchedByDay = previous?.watchedByDay ?? {}
+  // 先按每集累计值取整再相减，避免频繁保存时反复舍入小数秒。
+  const added = Math.round(watchedSec) - Math.round(previous?.watchedSec ?? 0)
+  if (added > 0) {
+    const day = formatLocalDate(new Date(now))
+    watchedByDay[day] = (watchedByDay[day] ?? 0) + added
+  }
   const progress = {
     episodeSort: input.episodeSort ?? existing?.episodeSort ?? null,
     lastSourceId: input.lastSourceId ?? existing?.lastSourceId ?? null,
@@ -149,7 +168,8 @@ export async function saveWatchProgress(
     positionSec: safePos,
     durationSec: safeDur,
     // 统计每集最远进度，快退、重看和重复保存都不重复计时。
-    watchedSec: Math.max(previous?.watchedSec ?? 0, seconds),
+    watchedSec,
+    watchedByDay,
     watchedAt: previous && previous.watchedSec >= seconds ? previous.watchedAt : now,
     completedAt: previous?.completedAt ??
       (isHistoryEpisodeCompleted(safePos, safeDur, threshold) ? now : null),
@@ -169,8 +189,5 @@ export async function saveWatchProgress(
     .returning()
     .get()
 
-  return {
-    history: mapRow(latest, threshold),
-    autoSyncedToBgm: false
-  }
+  return { history: mapRow(latest, threshold) }
 }

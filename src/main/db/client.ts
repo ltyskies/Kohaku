@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS anime_watch_history (
   duration_sec       REAL NOT NULL DEFAULT 0,
   watched_sec        REAL,
   watched_at         INTEGER,
+  watched_by_day     TEXT,
   completed_at       INTEGER,
   synced_to_bgm      INTEGER NOT NULL DEFAULT 0,
   updated_at         INTEGER NOT NULL,
@@ -137,6 +138,7 @@ function ensureWatchProgress(sqlite: Database.Database): void {
     for (const [name, type] of [
       ['watched_sec', 'REAL'],
       ['watched_at', 'INTEGER'],
+      ['watched_by_day', 'TEXT'],
       ['completed_at', 'INTEGER']
     ]) {
       if (!columns.some((column) => column.name === name)) {

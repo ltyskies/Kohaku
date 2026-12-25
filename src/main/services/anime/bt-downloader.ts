@@ -1,13 +1,12 @@
 import { randomUUID } from 'crypto'
 import type { BrowserWindow } from 'electron'
-import { existsSync, mkdirSync } from 'fs'
+import { mkdirSync } from 'fs'
 import path from 'path'
 import torrentStream, { type TorrentStreamEngine } from 'torrent-stream'
 import { waitForMetadata } from './bt-metadata'
 import { describeBtFile, pickVideoIndices } from '@shared/utils/bt-files'
 import { fetchBuffer } from '@main/services/api/http'
-import { resolveInstallSubdir } from '@main/services/paths'
-import { getSettingsBundle } from '@main/services/settings'
+import { ENGINE_TRACKERS, resolveBtRoot } from './bt-config'
 import { IPC_CHANNELS } from '@shared/ipc-channels'
 import { formatUserError } from '@shared/utils/error-message'
 import type {
@@ -15,16 +14,6 @@ import type {
   BtDownloadTask,
   BtDownloadTaskState
 } from '@shared/types'
-
-const EXTRA_TRACKERS = [
-  'udp://tracker.opentrackr.org:1337/announce',
-  'udp://open.stealth.si:80/announce',
-  'udp://tracker.torrent.eu.org:451/announce',
-  'udp://exodus.desync.com:6969/announce',
-  'udp://tracker.dler.org:6969/announce',
-  'https://tracker.moeblog.cn:443/announce',
-  'http://tr.bangumi.moe:6969/announce'
-]
 
 const MAX_CONCURRENT_DOWNLOADS = 2
 const METADATA_TIMEOUT_MS = 45000
@@ -77,26 +66,7 @@ function sanitizeFolderName(raw: string): string {
 }
 
 export function getDownloadRoot(): string {
-  let customDir = ''
-  try {
-    customDir = getSettingsBundle().tools.downloadDir.trim()
-  } catch {
-    // 数据库尚未初始化时回退默认目录
-  }
-
-  if (customDir) {
-    try {
-      const resolved = path.resolve(customDir)
-      if (!existsSync(resolved)) {
-        mkdirSync(resolved, { recursive: true })
-      }
-      return resolved
-    } catch {
-      // 自定义目录不可写时回退默认目录
-    }
-  }
-
-  return resolveInstallSubdir('downloads')
+  return resolveBtRoot('downloadDir')
 }
 
 export function getDefaultDownloadDir(subjectTitle?: string): string {
@@ -362,7 +332,7 @@ async function startTask(task: InternalDownloadTask): Promise<void> {
       verify: true,
       dht: true,
       tracker: true,
-      trackers: EXTRA_TRACKERS
+      trackers: ENGINE_TRACKERS
     })
     task.engine = engine
 

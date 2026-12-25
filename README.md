@@ -17,19 +17,26 @@
 
 ### 环境要求
 - Windows 10 / 11 (x64)
-- Node.js 20+
-- `pnpm` 9+
+- Node.js 22.12.0 或更高版本（已验证 24.24.0）
+- pnpm 12（已验证 12.29.0）
 
 ### 安装依赖与启动开发
 
-```bash
-pnpm install
+```powershell
+# 可选，若无法直接下载 Electron，在当前 PowerShell 会话指定镜像
+$env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'
+pnpm install --frozen-lockfile
 pnpm dev
 ```
+
+pnpm 12 下请用环境变量指定 Electron 镜像。安装时，`postinstall` 会为 Electron 准备匹配的 `better-sqlite3` 原生模块。若下载不到预编译包，本地编译需要 Python 和 Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载。
 
 ### 常用命令
 
 ```bash
+# 回归测试（使用 Electron 自带的 Node.js、临时数据库与临时文件）
+pnpm test
+
 # 类型检查（Main / Preload / Renderer）
 pnpm run typecheck
 
@@ -45,6 +52,8 @@ pnpm run dist:dir
 # 重新编译 better-sqlite3 原生模块（切换 Electron 版本后需要）
 pnpm run rebuild:native
 ```
+
+测试通过 Vite 加载项目源码，使用真实 SQLite 和 ZIP。BT 引擎、外部进程、命名管道和 Electron 媒体协议的底层读取由测试替身提供。自动化覆盖范围与 Windows 真机验证项见 [修复清单](./CHECKLIST.md#工程跟进)。
 
 ---
 

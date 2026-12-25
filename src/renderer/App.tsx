@@ -42,6 +42,12 @@ export function App() {
     return initDownloads()
   }, [initDownloads])
 
+  useEffect(() => {
+    return window.api.galgame.onEarlyExit((title) => {
+      useAppStore.getState().pushToast(`《${title}》启动后很快退出，未记录时长，请检查启动设置`, 'error')
+    })
+  }, [])
+
   // 全局隐私模糊模式快捷键 (Ctrl+Shift+H)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -73,13 +79,13 @@ export function App() {
         className="relative flex h-screen w-screen overflow-hidden"
         style={
           {
-            '--sidebar-width': theme.sidebarCollapsed ? '72px' : '228px'
+            '--sidebar-width': theme.sidebarCollapsed ? '72px' : '240px'
           } as CSSProperties
         }
       >
         {/* 动态壁纸与氛围层 */}
         {theme.bgImage && <div className="kohaku-wallpaper-layer" />}
-        <div className="kohaku-ambient-gradient" />
+        {theme.bgAmbient && <div className="kohaku-ambient-gradient" />}
         <div className="kohaku-wallpaper-overlay" />
         {theme.bgVignette && <div className="kohaku-vignette" />}
 
@@ -90,8 +96,8 @@ export function App() {
           <TitleBar />
 
           <main
-            className="flex-1 overflow-y-auto px-7 py-6"
-            style={{ scrollbarGutter: 'stable' }}
+            className="flex-1 overflow-y-auto"
+            style={{ padding: 'var(--page-padding)', scrollbarGutter: 'stable' }}
           >
             <div className="mx-auto w-full max-w-[1440px]">
               {!hydrated ? (

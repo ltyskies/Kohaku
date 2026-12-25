@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Archive,
@@ -14,6 +14,7 @@ import {
   FolderOpen,
   Gamepad2,
   ImagePlus,
+  MoreHorizontal,
   Play,
   RotateCcw,
   Save,
@@ -27,6 +28,7 @@ import type {
   GamePlayStatus,
   GameRecord,
   LaunchConfig,
+  RestoreBackupPlan,
   RunningGameState,
   SaveDirCheckResult
 } from '@shared/types'
@@ -70,7 +72,9 @@ export function GameDetailView({
   const [launching, setLaunching] = useState(false)
   const [savingForm, setSavingForm] = useState(false)
   const [showAdvancedLaunch, setShowAdvancedLaunch] = useState(false)
+  const [showMoreMenu, setShowMoreMenu] = useState(false)
   const [nowTs, setNowTs] = useState(() => Date.now())
+  const moreMenuRef = useRef<HTMLDivElement | null>(null)
 
   // 资料编辑状态
   const [customName, setCustomName] = useState(game.customName ?? '')
@@ -92,6 +96,11 @@ export function GameDetailView({
   const [backupNote, setBackupNote] = useState('')
   const [backingUp, setBackingUp] = useState(false)
   const [restoringId, setRestoringId] = useState<string | null>(null)
+  const [restorePlan, setRestorePlan] = useState<RestoreBackupPlan | null>(null)
+
+  useEffect(() => {
+    setRestorePlan(null)
+  }, [game.id, saveDir])
 
   useEffect(() => {
     setCustomName(game.customName ?? '')
@@ -113,6 +122,25 @@ export function GameDetailView({
     const timer = window.setInterval(() => setNowTs(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [runningState])
+
+  // 更多操作菜单外部点击与 Esc 关闭
+  useEffect(() => {
+    if (!showMoreMenu) return
+    const onPointerDown = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setShowMoreMenu(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowMoreMenu(false)
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [showMoreMenu])
 
   // 存档目录实时校验
   useEffect(() => {
@@ -250,20 +278,32 @@ export function GameDetailView({
     }
   }
 
-  const handleRestoreBackup = async (backupId: string) => {
-    const confirmed = window.confirm(
-      '确认恢复这份存档备份？恢复前会自动为你备份一份当前进度，避免误操作丢档。'
-    )
-    if (!confirmed) return
-
+  const handlePreviewRestore = async (backupId: string) => {
+    if (saveDir.trim() !== game.saveDir) {
+      pushToast('请先保存存档路径，再恢复备份', 'error')
+      return
+    }
     setRestoringId(backupId)
     try {
-      await window.api.galgame.restoreBackup(game.id, backupId)
-      await queryClient.invalidateQueries({ queryKey: ['galgame', 'backups', game.id] })
+      setRestorePlan(await window.api.galgame.previewRestore(game.id, backupId))
+    } catch (err) {
+      pushToast(formatUserError(err, '无法读取存档，请确认备份文件完好'), 'error')
+    } finally {
+      setRestoringId(null)
+    }
+  }
+
+  const handleRestoreBackup = async () => {
+    if (!restorePlan) return
+    setRestoringId(restorePlan.backupId)
+    try {
+      await window.api.galgame.restoreBackup(game.id, restorePlan)
       pushToast('存档已恢复（已自动生成恢复前保护备份）', 'success')
     } catch (err) {
       pushToast(formatUserError(err, '恢复存档失败，请确认备份文件完好'), 'error')
     } finally {
+      void queryClient.invalidateQueries({ queryKey: ['galgame', 'backups', game.id] })
+      setRestorePlan(null)
       setRestoringId(null)
     }
   }
@@ -310,206 +350,290 @@ export function GameDetailView({
   const runningMins = Math.floor(runningElapsedSec / 60)
   const runningSecs = runningElapsedSec % 60
 
+  const backdropUrl = game.bgUrl || game.coverUrl
+
   return (
-    <div className="flex w-full flex-col gap-6 pb-8">
-      {/* 顶部返回与快捷操作栏 */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={onBack}
-          className="ui-btn-secondary flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium cursor-pointer"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          返回 Galgame 库
-        </button>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handlePickImage('bg')}
-            className="ui-btn-secondary flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium cursor-pointer"
-          >
-            <ImagePlus className="h-3.5 w-3.5" />
-            更换背景图
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleDeleteGame()}
-            className="ui-badge-danger flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium transition hover:brightness-110 cursor-pointer"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            移出库
-          </button>
-        </div>
-      </div>
-
-      {/* 沉浸式氛围 Hero Banner */}
-      <div className="glass-surface relative overflow-hidden">
-        {(game.bgUrl || game.coverUrl) && (
-          <div className="pointer-events-none absolute inset-0 overflow-hidden">
+    <div className="flex w-full flex-col gap-[var(--space-block)] pb-8">
+      {/* 沉浸式主视觉区：模糊放大背景 + 底部渐变融入页面底色 */}
+      <section className="relative rounded-[var(--r-lg)]">
+        {backdropUrl ? (
+          <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[var(--r-lg)]">
             <img
-              src={game.bgUrl || game.coverUrl || ''}
+              src={backdropUrl}
               alt=""
+              aria-hidden="true"
               className={cn(
-                'h-full w-full object-cover opacity-35',
-                masked ? 'scale-125 blur-3xl' : 'scale-110 blur-xl'
+                'h-full w-full object-cover object-center',
+                masked
+                  ? 'scale-125 opacity-35 blur-3xl'
+                  : 'scale-110 opacity-65 blur-2xl'
               )}
             />
-            <div
-              className="absolute inset-0"
-              style={{
-                background:
-                  'linear-gradient(180deg, transparent 0%, var(--hero-fade) 76%, var(--hero-fade) 100%)'
-              }}
-            />
+            <div className="detail-hero-scrim absolute inset-0" />
           </div>
+        ) : (
+          <div className="hero-empty-bg pointer-events-none absolute inset-0 rounded-[var(--r-lg)]" />
         )}
 
-        <div className="relative flex flex-col gap-6 p-6 sm:flex-row sm:items-end sm:p-7">
-          {/* 左侧竖版海报 */}
-          <div
-            onClick={() => void handlePickImage('cover')}
-            title="点击更换封面"
-            className="group relative aspect-[3/4] w-40 shrink-0 cursor-pointer overflow-hidden rounded-2xl border border-[var(--glass-border-strong)] bg-[var(--surface-subtle)] shadow-xl sm:w-44"
-          >
-            {game.coverUrl ? (
-              <img
-                src={game.coverUrl}
-                alt={displayTitle}
-                className={cn(
-                  'h-full w-full object-cover transition duration-300 group-hover:scale-105',
-                  masked && 'scale-110 blur-xl'
-                )}
-              />
-            ) : (
-              <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-xs text-[var(--text-muted)]">
-                <ImagePlus className="h-6 w-6 opacity-70" />
-                <span>点击添加封面</span>
-              </div>
-            )}
-
-            {masked ? (
-              <div className="absolute inset-0 flex items-center justify-center bg-black/40">
-                <span className="flex items-center gap-1 rounded-full bg-black/75 px-3 py-1 text-[11px] font-medium text-white">
-                  <EyeOff className="h-3.5 w-3.5" />
-                  隐私模糊
-                </span>
-              </div>
-            ) : (
-              <div className="absolute inset-x-0 bottom-0 flex items-center justify-center bg-black/60 py-1.5 text-[11px] font-medium text-white opacity-0 transition group-hover:opacity-100">
-                更换封面
-              </div>
-            )}
+        <div className="relative z-10 flex flex-col gap-6 px-6 pt-5 pb-7 sm:px-8 sm:pt-6 sm:pb-8">
+          {/* 顶部返回导航 */}
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={onBack}
+              className="detail-hero-control inline-flex h-9 cursor-pointer items-center gap-1.5 px-3.5 text-[length:var(--fs-label)] font-medium"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              返回 Galgame 库
+            </button>
           </div>
 
-          {/* 右侧标题、状态与主行动区 */}
-          <div className="flex min-w-0 flex-1 flex-col gap-4">
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)] sm:text-3xl">
-                  {displayTitle}
-                </h1>
-                {game.isNsfw && (
-                  <span className="ui-badge-danger rounded-full px-2.5 py-0.5 text-[11px] font-medium">
-                    隐私保护
-                  </span>
-                )}
-              </div>
-              {game.originalTitle && (
-                <p className="text-sm text-[var(--text-muted)]">{game.originalTitle}</p>
+          {/* 封面 + 标题 + 信息 + 操作栏 */}
+          <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:gap-7">
+            {/* 左侧 2:3 竖版海报 */}
+            <button
+              type="button"
+              onClick={() => void handlePickImage('cover')}
+              title="点击更换封面"
+              className="poster-cover group relative aspect-[2/3] w-[152px] shrink-0 cursor-pointer overflow-hidden rounded-[var(--r-md)] bg-[var(--surface-subtle)] text-left transition-[transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 sm:w-[168px]"
+            >
+              {game.coverUrl ? (
+                <img
+                  src={game.coverUrl}
+                  alt={displayTitle}
+                  className={cn(
+                    'h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]',
+                    masked && 'scale-110 blur-xl'
+                  )}
+                />
+              ) : (
+                <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-xs text-[var(--text-muted)]">
+                  <ImagePlus className="h-6 w-6 opacity-70" />
+                  <span>点击添加封面</span>
+                </div>
               )}
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 text-xs text-[var(--text-secondary)]">
+              {masked ? (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/40">
+                  <span className="flex items-center gap-1 rounded-[var(--r-sm)] bg-black/75 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-sm">
+                    <EyeOff className="h-3.5 w-3.5" />
+                    隐私模糊
+                  </span>
+                </div>
+              ) : (
+                <div className="absolute inset-x-0 bottom-0 flex items-center justify-center bg-black/60 py-1.5 text-xs font-medium text-white opacity-0 transition group-hover:opacity-100">
+                  更换封面
+                </div>
+              )}
+            </button>
+
+            {/* 右侧标题、元数据与行动区 */}
+            <div className="flex min-w-0 flex-1 flex-col gap-3.5">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h1 className="text-[length:var(--fs-h1)] leading-tight font-bold tracking-tight text-[var(--text-primary)]">
+                    {displayTitle}
+                  </h1>
+                  {game.isNsfw && (
+                    <span className="ui-badge-danger rounded-full px-2.5 py-0.5 text-xs font-medium">
+                      隐私保护
+                    </span>
+                  )}
+                </div>
+                {game.originalTitle && game.originalTitle !== displayTitle && (
+                  <p className="text-sm text-[var(--text-muted)]">{game.originalTitle}</p>
+                )}
+              </div>
+
+              {/* 社团 · 发售日 · 游玩时长 */}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[length:var(--fs-label)] text-[var(--text-secondary)]">
                 {game.developer && (
-                  <span className="flex items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
                     <Gamepad2 className="h-3.5 w-3.5 text-[var(--accent-color)]" />
                     {game.developer}
                   </span>
                 )}
+                {game.developer && game.releaseDate && (
+                  <span className="text-[var(--text-muted)]">·</span>
+                )}
                 {game.releaseDate && (
-                  <span className="flex items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1.5">
                     <Calendar className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                     {game.releaseDate}
                   </span>
                 )}
-                <span className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+                {(game.developer || game.releaseDate) && (
+                  <span className="text-[var(--text-muted)]">·</span>
+                )}
+                <span className="inline-flex items-center gap-1.5">
                   <Clock className="h-3.5 w-3.5 text-[var(--accent-color)]" />
                   已玩 {formatPlaytime(game.totalPlaytimeSec)}
                 </span>
+                <span className="text-[var(--text-muted)]">·</span>
+                <span className="accent-pill rounded-full px-2.5 py-0.5 text-xs font-medium">
+                  {PLAY_STATUS_LABELS[game.playStatus]}
+                </span>
               </div>
-            </div>
 
-            {/* 游玩状态分段切换 */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(Object.keys(PLAY_STATUS_LABELS) as GamePlayStatus[]).map((status) => {
-                const active = game.playStatus === status
-                return (
-                  <button
-                    key={status}
-                    type="button"
-                    onClick={() => void handleStatusChange(status)}
-                    className={cn(
-                      'rounded-full px-3.5 py-1.5 text-xs font-medium transition cursor-pointer',
-                      active
-                        ? 'accent-pill font-semibold'
-                        : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
-                    )}
-                  >
-                    {PLAY_STATUS_LABELS[status]}
-                  </button>
-                )
-              })}
-            </div>
-
-            {/* 行动按钮行 */}
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              {runningState ? (
-                <div className="ui-badge-success flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold">
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-                  游玩中 · 本次 {runningMins} 分 {runningSecs} 秒
+              {/* 作品标签预览 */}
+              {game.tags.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {game.tags.slice(0, 6).map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-full bg-[var(--surface-chip)] px-2.5 py-0.5 text-xs text-[var(--text-secondary)]"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                  {game.tags.length > 6 && (
+                    <span className="px-1 text-xs text-[var(--text-muted)]">
+                      +{game.tags.length - 6}
+                    </span>
+                  )}
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={launching}
-                  onClick={() => void handleLaunch()}
-                  className="accent-btn flex items-center gap-2 rounded-xl px-6 py-2.5 text-sm shadow-lg cursor-pointer"
-                >
-                  <Play className="h-4 w-4 fill-current" />
-                  {launching
-                    ? '正在启动...'
-                    : game.launchConfig.mode === 'locale_emulator'
-                      ? '转区开始游玩'
-                      : '开始游玩'}
-                </button>
               )}
 
-              <button
-                type="button"
-                onClick={onOpenScraper}
-                className="ui-btn-secondary flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-medium cursor-pointer"
-              >
-                <AmberIcon className="h-3.5 w-3.5 text-[var(--accent-color)]" />
-                搜图与简介
-              </button>
+              {/* 主操作行：唯一醒目主按钮 + 精简次级操作 + 更多菜单 */}
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                {runningState ? (
+                  <div className="ui-badge-success inline-flex h-10 items-center gap-2 rounded-[var(--r-sm)] px-5 text-sm font-semibold">
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+                    游玩中 · 本次 {runningMins} 分 {runningSecs} 秒
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={launching}
+                    onClick={() => void handleLaunch()}
+                    className="accent-btn inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-[var(--r-sm)] px-6 text-sm shadow-sm"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    {launching
+                      ? '正在启动...'
+                      : game.launchConfig.mode === 'locale_emulator'
+                        ? '转区开始游戏'
+                        : '开始游戏'}
+                  </button>
+                )}
 
-              <button
-                type="button"
-                onClick={() =>
-                  void window.api.shell.openPath(game.workDir || game.exePath)
-                }
-                className="ui-btn-secondary flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-medium cursor-pointer"
-              >
-                <FolderOpen className="h-3.5 w-3.5" />
-                打开文件夹
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('saves')}
+                  className={cn(
+                    'inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-[var(--r-sm)] px-4 text-[length:var(--fs-label)] font-medium transition',
+                    tab === 'saves' ? 'accent-pill' : 'detail-hero-control'
+                  )}
+                >
+                  <Archive className="h-3.5 w-3.5" />
+                  存档
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    void window.api.shell.openPath(game.workDir || game.exePath)
+                  }
+                  className="detail-hero-control inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 px-4 text-[length:var(--fs-label)] font-medium"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  文件夹
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onOpenScraper}
+                  className="detail-hero-control inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 px-4 text-[length:var(--fs-label)] font-medium"
+                >
+                  <AmberIcon className="h-3.5 w-3.5 text-[var(--accent-color)]" />
+                  搜图与简介
+                </button>
+
+                {/* 更多操作下拉菜单 */}
+                <div ref={moreMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowMoreMenu((prev) => !prev)}
+                    className="detail-hero-control inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center"
+                    title="更多操作"
+                    aria-label="更多操作"
+                    aria-expanded={showMoreMenu}
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
+                  </button>
+
+                  {showMoreMenu && (
+                    <div className="kohaku-modal absolute right-0 z-30 mt-2 w-44 p-1.5 text-[length:var(--fs-label)]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMoreMenu(false)
+                          void handlePickImage('cover')
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-[var(--r-sm)] px-3 py-2 text-left text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)]"
+                      >
+                        <ImagePlus className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                        更换封面
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMoreMenu(false)
+                          void handlePickImage('bg')
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-[var(--r-sm)] px-3 py-2 text-left text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)]"
+                      >
+                        <ImagePlus className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                        更换背景图
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMoreMenu(false)
+                          setTab('edit')
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-[var(--r-sm)] px-3 py-2 text-left text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)]"
+                      >
+                        <Edit3 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                        编辑资料
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMoreMenu(false)
+                          setTab('launch')
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-[var(--r-sm)] px-3 py-2 text-left text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)]"
+                      >
+                        <Settings2 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                        启动设置
+                      </button>
+                      <div className="my-1 border-t border-[var(--glass-border)]" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMoreMenu(false)
+                          void handleDeleteGame()
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-[var(--r-sm)] px-3 py-2 text-left text-[var(--danger-text)] transition hover:bg-[var(--danger-bg)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        移出库
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* 子标签页导航 */}
-      <div className="flex flex-wrap items-center gap-2">
+      {/* 子标签页导航（轻量下划线式，不与顶部主按钮争抢焦点） */}
+      <nav
+        aria-label="作品详情分区"
+        className="flex flex-wrap items-center gap-1 border-b border-[var(--glass-border)]"
+      >
         {(
           [
             { id: 'overview', label: '作品概览', icon: BookOpen },
@@ -527,31 +651,36 @@ export function GameDetailView({
               type="button"
               onClick={() => setTab(item.id)}
               className={cn(
-                'flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium transition cursor-pointer',
+                'relative inline-flex h-10 cursor-pointer items-center gap-1.5 px-3.5 text-sm font-medium transition',
                 active
-                  ? 'accent-btn shadow-sm'
-                  : 'ui-btn-secondary'
+                  ? 'text-[var(--accent-text)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               )}
             >
               <Icon className="h-3.5 w-3.5" />
               {item.label}
+              {active && (
+                <span className="absolute right-2 bottom-0 left-2 h-0.5 rounded-full bg-[var(--accent-color)]" />
+              )}
             </button>
           )
         })}
-      </div>
+      </nav>
 
-      {/* Tab 1: 作品概览（对称双栏阅读体验） */}
+      {/* Tab 1: 作品概览（8:4 分栏：左栏简介与标签，右栏单张合并信息卡） */}
       {tab === 'overview' && (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          {/* 左栏：简介与标签 */}
-          <div className="flex flex-col gap-5 lg:col-span-7">
-            <GlassCard className="flex flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">故事简介</h2>
+        <div className="grid grid-cols-1 items-start gap-[var(--space-block)] lg:grid-cols-12">
+          {/* 左栏（8 列）：故事简介 + 作品标签 */}
+          <GlassCard padding="lg" className="flex flex-col gap-6 lg:col-span-8">
+            <section className="flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-[length:var(--fs-title)] font-semibold text-[var(--text-primary)]">
+                  故事简介
+                </h2>
                 <button
                   type="button"
                   onClick={() => setTab('edit')}
-                  className="text-xs text-[var(--accent-color)] hover:underline cursor-pointer"
+                  className="cursor-pointer text-[length:var(--fs-label)] text-[var(--accent-text)] hover:underline"
                 >
                   编辑
                 </button>
@@ -561,88 +690,116 @@ export function GameDetailView({
                   {game.description}
                 </p>
               ) : (
-                <div className="flex flex-col items-start gap-2.5 rounded-xl border border-dashed border-[var(--glass-border-strong)] bg-[var(--surface-subtle)] p-5 text-xs text-[var(--text-muted)]">
+                <div className="flex flex-col items-start gap-3 rounded-[var(--r-md)] bg-[var(--surface-subtle)] p-5 text-sm text-[var(--text-muted)]">
                   <span>还没有填写这部作品的简介。</span>
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
                       onClick={onOpenScraper}
-                      className="accent-pill rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer"
+                      className="accent-pill cursor-pointer rounded-[var(--r-sm)] px-3 py-1.5 text-[length:var(--fs-label)] font-medium"
                     >
                       去全网搜简介
                     </button>
                     <button
                       type="button"
                       onClick={() => setTab('edit')}
-                      className="ui-btn-secondary rounded-lg px-3 py-1.5 text-xs cursor-pointer"
+                      className="ui-btn-secondary cursor-pointer rounded-[var(--r-sm)] px-3 py-1.5 text-[length:var(--fs-label)]"
                     >
                       手动填写
                     </button>
                   </div>
                 </div>
               )}
-            </GlassCard>
+            </section>
 
-            <GlassCard className="flex flex-col gap-3">
+            <section className="flex flex-col gap-3 border-t border-[var(--glass-border)] pt-6">
               <div className="flex items-center gap-2">
                 <Tag className="h-4 w-4 text-[var(--accent-color)]" />
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">作品标签</h2>
+                <h2 className="text-[length:var(--fs-title)] font-semibold text-[var(--text-primary)]">
+                  作品标签
+                </h2>
               </div>
               {game.tags.length > 0 ? (
                 <div className="flex flex-wrap gap-2">
                   {game.tags.map((tag) => (
                     <span
                       key={tag}
-                      className="rounded-full border border-[var(--glass-border)] bg-[var(--surface-chip)] px-3 py-1 text-xs text-[var(--text-secondary)]"
+                      className="rounded-full bg-[var(--surface-chip)] px-3 py-1 text-xs text-[var(--text-secondary)]"
                     >
                       {tag}
                     </span>
                   ))}
                 </div>
               ) : (
-                <p className="text-xs text-[var(--text-muted)]">
+                <p className="text-sm text-[var(--text-muted)]">
                   暂无标签，可通过「搜图与简介」自动补全或前往「编辑资料」添加。
                 </p>
               )}
-            </GlassCard>
-          </div>
+            </section>
+          </GlassCard>
 
-          {/* 右栏：游玩数据、分组与资料摘要 */}
-          <div className="flex flex-col gap-5 lg:col-span-5">
-            <GlassCard className="flex flex-col gap-3.5">
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">游玩概览</h2>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="glass-subtle flex flex-col gap-1 p-3.5">
-                  <span className="text-[11px] text-[var(--text-muted)]">累计游玩</span>
-                  <span className="text-base font-bold text-[var(--text-primary)]">
+          {/* 右栏（4 列）：单张卡片整合游玩概览 / 所属分组 / 作品信息 */}
+          <GlassCard padding="lg" className="flex flex-col gap-5 lg:col-span-4">
+            {/* 分区 1：游玩概览 */}
+            <section className="flex flex-col gap-3.5">
+              <h2 className="text-[length:var(--fs-title)] font-semibold text-[var(--text-primary)]">
+                游玩概览
+              </h2>
+
+              <div className="grid grid-cols-2 gap-[var(--space-item)]">
+                <div className="rounded-[var(--r-md)] bg-[var(--surface-subtle)] px-3.5 py-3">
+                  <div className="text-xs text-[var(--text-muted)]">累计游玩</div>
+                  <div className="mt-1 text-base font-bold text-[var(--text-primary)]">
                     {formatPlaytime(game.totalPlaytimeSec)}
-                  </span>
+                  </div>
                 </div>
-                <div className="glass-subtle flex flex-col gap-1 p-3.5">
-                  <span className="text-[11px] text-[var(--text-muted)]">当前进度</span>
-                  <span className="text-base font-bold text-[var(--accent-color)]">
-                    {PLAY_STATUS_LABELS[game.playStatus]}
-                  </span>
+                <div className="rounded-[var(--r-md)] bg-[var(--surface-subtle)] px-3.5 py-3">
+                  <div className="text-xs text-[var(--text-muted)]">启动方式</div>
+                  <div className="mt-1 text-[length:var(--fs-label)] font-semibold text-[var(--text-primary)]">
+                    {game.launchConfig.mode === 'locale_emulator' ? '转区启动' : '直接启动'}
+                  </div>
                 </div>
-                <div className="glass-subtle flex flex-col gap-1 p-3.5">
-                  <span className="text-[11px] text-[var(--text-muted)]">最近游玩</span>
-                  <span className="text-xs font-medium text-[var(--text-primary)]">
+                <div className="col-span-2 flex items-center justify-between gap-3 rounded-[var(--r-md)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-[length:var(--fs-label)]">
+                  <span className="text-[var(--text-muted)]">最近游玩</span>
+                  <span className="font-medium text-[var(--text-primary)]">
                     {formatDateTime(game.lastPlayedAt)}
                   </span>
                 </div>
-                <div className="glass-subtle flex flex-col gap-1 p-3.5">
-                  <span className="text-[11px] text-[var(--text-muted)]">启动方式</span>
-                  <span className="text-xs font-medium text-[var(--text-primary)]">
-                    {game.launchConfig.mode === 'locale_emulator' ? '转区启动' : '直接启动'}
-                  </span>
+              </div>
+
+              {/* 游玩状态切换 */}
+              <div className="flex flex-col gap-2 pt-0.5">
+                <span className="text-xs text-[var(--text-muted)]">游玩状态</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {(Object.keys(PLAY_STATUS_LABELS) as GamePlayStatus[]).map((status) => {
+                    const active = game.playStatus === status
+                    return (
+                      <button
+                        key={status}
+                        type="button"
+                        onClick={() => void handleStatusChange(status)}
+                        className={cn(
+                          'cursor-pointer rounded-[var(--r-sm)] px-2.5 py-1 text-xs font-medium transition',
+                          active
+                            ? 'accent-pill font-semibold'
+                            : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
+                        )}
+                      >
+                        {PLAY_STATUS_LABELS[status]}
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
-            </GlassCard>
+            </section>
 
+            {/* 分区 2：所属分组 */}
             {groups.length > 0 && (
-              <GlassCard className="flex flex-col gap-3">
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">所属分组</h2>
-                <div className="flex flex-wrap gap-2">
+              <section className="flex flex-col gap-3 border-t border-[var(--glass-border)] pt-5">
+                <h2 className="text-[length:var(--fs-title)] font-semibold text-[var(--text-primary)]">
+                  所属分组
+                </h2>
+                <div className="flex flex-wrap gap-1.5">
                   {groups.map((g) => {
                     const active = game.groupIds.includes(g.id)
                     return (
@@ -651,8 +808,10 @@ export function GameDetailView({
                         type="button"
                         onClick={() => void handleToggleGroup(g.id)}
                         className={cn(
-                          'rounded-full px-3.5 py-1.5 text-xs font-medium transition cursor-pointer',
-                          active ? 'accent-btn' : 'ui-btn-secondary'
+                          'cursor-pointer rounded-[var(--r-sm)] px-3 py-1 text-[length:var(--fs-label)] font-medium transition',
+                          active
+                            ? 'accent-pill font-semibold'
+                            : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
                         )}
                       >
                         {g.name}
@@ -660,41 +819,48 @@ export function GameDetailView({
                     )
                   })}
                 </div>
-              </GlassCard>
+              </section>
             )}
 
-            <GlassCard className="flex flex-col gap-3">
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">作品信息与外部条目</h2>
-              <div className="space-y-2 text-xs">
-                <div className="flex items-center justify-between gap-4 border-b border-[var(--glass-border)] pb-2">
-                  <span className="text-[var(--text-muted)]">社团 / 开发商</span>
+            {/* 分区 3：作品信息与外部条目 */}
+            <section className="flex flex-col gap-3 border-t border-[var(--glass-border)] pt-5">
+              <h2 className="text-[length:var(--fs-title)] font-semibold text-[var(--text-primary)]">
+                作品信息
+              </h2>
+              <div className="space-y-2.5 text-[length:var(--fs-label)]">
+                <div className="flex items-center justify-between gap-4">
+                  <span className="shrink-0 text-[var(--text-muted)]">社团 / 开发商</span>
                   <span className="truncate font-medium text-[var(--text-primary)]">
                     {game.developer || '未填写'}
                   </span>
                 </div>
-                <div className="flex items-center justify-between gap-4 border-b border-[var(--glass-border)] pb-2">
-                  <span className="text-[var(--text-muted)]">发售日期</span>
+                <div className="flex items-center justify-between gap-4">
+                  <span className="shrink-0 text-[var(--text-muted)]">发售日期</span>
                   <span className="font-medium text-[var(--text-primary)]">
                     {game.releaseDate || '未填写'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-4">
-                  <span className="text-[var(--text-muted)]">存档目录</span>
-                  <span className="truncate font-medium text-[var(--text-primary)]">
-                    {game.saveDir ? '已设置' : '未设置'}
-                  </span>
+                  <span className="shrink-0 text-[var(--text-muted)]">存档目录</span>
+                  <button
+                    type="button"
+                    onClick={() => setTab('saves')}
+                    className="cursor-pointer truncate font-medium text-[var(--accent-text)] hover:underline"
+                  >
+                    {game.saveDir ? '已设置 · 去管理' : '未设置 · 去设置'}
+                  </button>
                 </div>
               </div>
 
               {(game.vndbId || game.bangumiId || game.ymgalId) && (
-                <div className="flex flex-wrap items-center gap-2 pt-2">
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                   {game.vndbId && (
                     <button
                       type="button"
                       onClick={() =>
                         void window.api.shell.openExternal(`https://vndb.org/${game.vndbId}`)
                       }
-                      className="ui-btn-secondary flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs cursor-pointer"
+                      className="ui-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-[var(--r-sm)] px-2.5 py-1.5 text-xs font-medium"
                     >
                       VNDB <ExternalLink className="h-3 w-3" />
                     </button>
@@ -707,7 +873,7 @@ export function GameDetailView({
                           `https://bgm.tv/subject/${game.bangumiId}`
                         )
                       }
-                      className="ui-btn-secondary flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs cursor-pointer"
+                      className="ui-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-[var(--r-sm)] px-2.5 py-1.5 text-xs font-medium"
                     >
                       Bangumi <ExternalLink className="h-3 w-3" />
                     </button>
@@ -720,15 +886,15 @@ export function GameDetailView({
                           `https://www.ymgal.games/GA${game.ymgalId}`
                         )
                       }
-                      className="ui-btn-secondary flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs cursor-pointer"
+                      className="ui-btn-secondary inline-flex cursor-pointer items-center gap-1 rounded-[var(--r-sm)] px-2.5 py-1.5 text-xs font-medium"
                     >
                       YMGal <ExternalLink className="h-3 w-3" />
                     </button>
                   )}
                 </div>
               )}
-            </GlassCard>
-          </div>
+            </section>
+          </GlassCard>
         </div>
       )}
 
@@ -737,8 +903,8 @@ export function GameDetailView({
         <GlassCard className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--glass-border)] pb-3.5">
             <div>
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">编辑作品资料</h2>
-              <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              <h2 className="text-base font-semibold text-[var(--text-primary)]">编辑作品资料</h2>
+              <p className="mt-0.5 text-[length:var(--fs-label)] text-[var(--text-muted)]">
                 可手动修改展示信息，也可以点右上角「搜图与简介」自动补全
               </p>
             </div>
@@ -746,7 +912,7 @@ export function GameDetailView({
               <button
                 type="button"
                 onClick={() => void handlePickImage('cover')}
-                className="ui-btn-secondary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs cursor-pointer"
+                className="ui-btn-secondary flex items-center gap-1.5 rounded-[var(--r-sm)] px-3 py-1.5 text-[length:var(--fs-label)] cursor-pointer"
               >
                 <ImagePlus className="h-3.5 w-3.5" />
                 更换封面
@@ -754,7 +920,7 @@ export function GameDetailView({
               <button
                 type="button"
                 onClick={onOpenScraper}
-                className="accent-pill flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer"
+                className="accent-pill flex items-center gap-1.5 rounded-[var(--r-sm)] px-3 py-1.5 text-[length:var(--fs-label)] font-medium cursor-pointer"
               >
                 <AmberIcon className="h-3.5 w-3.5" />
                 搜图与简介
@@ -764,7 +930,7 @@ export function GameDetailView({
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+              <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
                 显示名称（留空使用原标题）
               </label>
               <input
@@ -772,11 +938,11 @@ export function GameDetailView({
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
                 placeholder={game.title}
-                className="ui-input w-full px-3 py-2 text-xs"
+                className="ui-input w-full px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+              <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
                 社团 / 开发商
               </label>
               <input
@@ -784,11 +950,11 @@ export function GameDetailView({
                 value={developer}
                 onChange={(e) => setDeveloper(e.target.value)}
                 placeholder="例如：柚子社"
-                className="ui-input w-full px-3 py-2 text-xs"
+                className="ui-input w-full px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+              <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
                 发售日期
               </label>
               <input
@@ -796,13 +962,13 @@ export function GameDetailView({
                 value={releaseDate}
                 onChange={(e) => setReleaseDate(e.target.value)}
                 placeholder="例如：2024-06-28"
-                className="ui-input w-full px-3 py-2 text-xs"
+                className="ui-input w-full px-3 py-2 text-sm"
               />
             </div>
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+            <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
               标签（多个标签用逗号隔开）
             </label>
             <input
@@ -810,12 +976,12 @@ export function GameDetailView({
               value={tagsText}
               onChange={(e) => setTagsText(e.target.value)}
               placeholder="纯爱, 校园, 治愈"
-              className="ui-input w-full px-3 py-2 text-xs"
+              className="ui-input w-full px-3 py-2 text-sm"
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+            <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
               作品简介
             </label>
             <textarea
@@ -823,12 +989,12 @@ export function GameDetailView({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="写一点关于这部作品的故事简介或个人印象..."
-              className="ui-input w-full resize-none p-3 text-xs leading-relaxed"
+              className="ui-input w-full resize-none p-3 text-sm leading-relaxed"
             />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--glass-border)] pt-4">
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
+            <label className="flex cursor-pointer items-center gap-2 text-[length:var(--fs-label)] text-[var(--text-secondary)]">
               <input
                 type="checkbox"
                 checked={isNsfw}
@@ -842,7 +1008,7 @@ export function GameDetailView({
               <button
                 type="button"
                 onClick={() => setTab('overview')}
-                className="ui-btn-secondary rounded-lg px-4 py-2 text-xs cursor-pointer"
+                className="ui-btn-secondary rounded-[var(--r-sm)] px-4 py-2 text-[length:var(--fs-label)] cursor-pointer"
               >
                 取消
               </button>
@@ -850,7 +1016,7 @@ export function GameDetailView({
                 type="button"
                 disabled={savingForm}
                 onClick={() => void handleSaveDetails()}
-                className="accent-btn flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs cursor-pointer"
+                className="accent-btn flex items-center gap-1.5 rounded-[var(--r-sm)] px-4 py-2 text-[length:var(--fs-label)] cursor-pointer"
               >
                 <Save className="h-3.5 w-3.5" />
                 {savingForm ? '保存中...' : '保存资料'}
@@ -864,14 +1030,14 @@ export function GameDetailView({
       {tab === 'launch' && (
         <GlassCard className="space-y-5">
           <div>
-            <h2 className="text-sm font-semibold text-[var(--text-primary)]">启动设置</h2>
-            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+            <h2 className="text-base font-semibold text-[var(--text-primary)]">启动设置</h2>
+            <p className="mt-0.5 text-[length:var(--fs-label)] text-[var(--text-muted)]">
               设置游戏主程序与日区转码启动方式
             </p>
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+            <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
               游戏主程序
             </label>
             <div className="flex gap-2">
@@ -879,7 +1045,7 @@ export function GameDetailView({
                 type="text"
                 value={exePath}
                 onChange={(e) => setExePath(e.target.value)}
-                className="ui-input min-w-0 flex-1 px-3 py-2 text-xs font-mono"
+                className="ui-input min-w-0 flex-1 px-3 py-2 text-[length:var(--fs-label)] font-mono"
               />
               <button
                 type="button"
@@ -890,7 +1056,7 @@ export function GameDetailView({
                   })
                   if (picked) setExePath(picked)
                 }}
-                className="ui-btn-secondary rounded-lg px-3.5 py-2 text-xs font-medium cursor-pointer"
+                className="ui-btn-secondary rounded-[var(--r-sm)] px-3.5 py-2 text-[length:var(--fs-label)] font-medium cursor-pointer"
               >
                 浏览
               </button>
@@ -899,7 +1065,7 @@ export function GameDetailView({
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+              <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
                 启动方式
               </label>
               <select
@@ -910,7 +1076,7 @@ export function GameDetailView({
                     mode: e.target.value as LaunchConfig['mode']
                   })
                 }
-                className="ui-input w-full px-3 py-2 text-xs"
+                className="ui-input w-full px-3 py-2 text-sm"
               >
                 <option value="direct">直接启动</option>
                 <option value="locale_emulator">日区转码启动（Locale Emulator）</option>
@@ -918,7 +1084,7 @@ export function GameDetailView({
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+              <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
                 转区配置名（留空使用默认配置）
               </label>
               <input
@@ -929,12 +1095,12 @@ export function GameDetailView({
                   setLaunchConfig({ ...launchConfig, leProfile: e.target.value })
                 }
                 placeholder="例如：Run in Japanese"
-                className="ui-input w-full px-3 py-2 text-xs disabled:opacity-45"
+                className="ui-input w-full px-3 py-2 text-sm disabled:opacity-45"
               />
             </div>
           </div>
 
-          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
+          <label className="flex cursor-pointer items-center gap-2 text-[length:var(--fs-label)] text-[var(--text-secondary)]">
             <input
               type="checkbox"
               checked={launchConfig.useMagpie}
@@ -947,11 +1113,11 @@ export function GameDetailView({
           </label>
 
           {/* 高级选项折叠区 */}
-          <div className="rounded-xl border border-[var(--glass-border)] bg-[var(--surface-subtle)]">
+          <div className="rounded-[var(--r-md)] bg-[var(--surface-subtle)]">
             <button
               type="button"
               onClick={() => setShowAdvancedLaunch((prev) => !prev)}
-              className="flex w-full items-center justify-between px-4 py-3 text-xs font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)] cursor-pointer"
+              className="flex w-full items-center justify-between px-4 py-3 text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)] cursor-pointer"
             >
               <span>更多启动选项</span>
               {showAdvancedLaunch ? (
@@ -965,7 +1131,7 @@ export function GameDetailView({
               <div className="space-y-4 border-t border-[var(--glass-border)] p-4">
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div>
-                    <label className="mb-1.5 block text-xs text-[var(--text-secondary)]">
+                    <label className="mb-1.5 block text-[length:var(--fs-label)] text-[var(--text-secondary)]">
                       游戏文件夹（留空默认取主程序所在目录）
                     </label>
                     <div className="flex gap-2">
@@ -973,7 +1139,7 @@ export function GameDetailView({
                         type="text"
                         value={workDir}
                         onChange={(e) => setWorkDir(e.target.value)}
-                        className="ui-input min-w-0 flex-1 px-3 py-2 text-xs font-mono"
+                        className="ui-input min-w-0 flex-1 px-3 py-2 text-[length:var(--fs-label)] font-mono"
                       />
                       <button
                         type="button"
@@ -983,7 +1149,7 @@ export function GameDetailView({
                           })
                           if (picked) setWorkDir(picked)
                         }}
-                        className="ui-btn-secondary rounded-lg px-3 py-2 text-xs cursor-pointer"
+                        className="ui-btn-secondary rounded-[var(--r-sm)] px-3 py-2 text-[length:var(--fs-label)] cursor-pointer"
                       >
                         浏览
                       </button>
@@ -991,7 +1157,7 @@ export function GameDetailView({
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs text-[var(--text-secondary)]">
+                    <label className="mb-1.5 block text-[length:var(--fs-label)] text-[var(--text-secondary)]">
                       实际计时程序名（遇到启动器无法自动计时时填写）
                     </label>
                     <input
@@ -999,13 +1165,13 @@ export function GameDetailView({
                       value={monitorProcName}
                       onChange={(e) => setMonitorProcName(e.target.value)}
                       placeholder="例如：BGI.exe 或 SiglusEngine.exe"
-                      className="ui-input w-full px-3 py-2 text-xs font-mono"
+                      className="ui-input w-full px-3 py-2 text-[length:var(--fs-label)] font-mono"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-xs text-[var(--text-secondary)]">
+                  <label className="mb-1.5 block text-[length:var(--fs-label)] text-[var(--text-secondary)]">
                     附加启动参数（可选）
                   </label>
                   <input
@@ -1015,7 +1181,7 @@ export function GameDetailView({
                       setLaunchConfig({ ...launchConfig, extraArgs: e.target.value })
                     }
                     placeholder="例如：-windowed"
-                    className="ui-input w-full px-3 py-2 text-xs font-mono"
+                    className="ui-input w-full px-3 py-2 text-[length:var(--fs-label)] font-mono"
                   />
                 </div>
               </div>
@@ -1027,7 +1193,7 @@ export function GameDetailView({
               type="button"
               disabled={savingForm}
               onClick={() => void handleSaveLaunchConfig()}
-              className="accent-btn flex items-center gap-1.5 rounded-lg px-5 py-2 text-xs cursor-pointer"
+              className="accent-btn flex items-center gap-1.5 rounded-[var(--r-sm)] px-5 py-2 text-[length:var(--fs-label)] cursor-pointer"
             >
               <Save className="h-3.5 w-3.5" />
               {savingForm ? '保存中...' : '保存启动设置'}
@@ -1038,12 +1204,12 @@ export function GameDetailView({
 
       {/* Tab 4: 存档备份 */}
       {tab === 'saves' && (
-        <div className="space-y-5">
+        <div className="space-y-6">
           <GlassCard className="space-y-4">
             <div>
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">存档文件夹设置</h2>
-              <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                选择游戏保存进度的文件夹后，可随时一键备份与还原（支持快捷变量路径）
+              <h2 className="text-base font-semibold text-[var(--text-primary)]">存档文件夹设置</h2>
+              <p className="mt-0.5 text-[length:var(--fs-label)] text-[var(--text-muted)]">
+                请选择游戏专用的存档文件夹。恢复时会按快照替换文件夹内容，请先退出游戏。
               </p>
             </div>
 
@@ -1053,7 +1219,7 @@ export function GameDetailView({
                 value={saveDir}
                 onChange={(e) => setSaveDir(e.target.value)}
                 placeholder="选择或粘贴游戏的存档文件夹路径"
-                className="ui-input min-w-[240px] flex-1 px-3 py-2 text-xs font-mono"
+                className="ui-input min-w-[240px] flex-1 px-3 py-2 text-[length:var(--fs-label)] font-mono"
               />
               <button
                 type="button"
@@ -1063,7 +1229,7 @@ export function GameDetailView({
                   })
                   if (picked) setSaveDir(picked)
                 }}
-                className="ui-btn-secondary rounded-lg px-3.5 py-2 text-xs font-medium cursor-pointer"
+                className="ui-btn-secondary rounded-[var(--r-sm)] px-3.5 py-2 text-[length:var(--fs-label)] font-medium cursor-pointer"
               >
                 浏览
               </button>
@@ -1071,7 +1237,7 @@ export function GameDetailView({
                 type="button"
                 disabled={savingForm}
                 onClick={() => void handleSaveSaveDir()}
-                className="accent-btn rounded-lg px-4 py-2 text-xs cursor-pointer"
+                className="accent-btn rounded-[var(--r-sm)] px-4 py-2 text-[length:var(--fs-label)] cursor-pointer"
               >
                 保存路径
               </button>
@@ -1079,7 +1245,7 @@ export function GameDetailView({
                 <button
                   type="button"
                   onClick={() => void window.api.shell.openPath(saveDirCheck.resolvedPath)}
-                  className="ui-btn-secondary rounded-lg px-3.5 py-2 text-xs font-medium cursor-pointer"
+                  className="ui-btn-secondary rounded-[var(--r-sm)] px-3.5 py-2 text-[length:var(--fs-label)] font-medium cursor-pointer"
                 >
                   打开文件夹
                 </button>
@@ -1089,12 +1255,12 @@ export function GameDetailView({
             {saveDirCheck && (
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="text-[var(--text-muted)]">实际位置：</span>
-                <span className="truncate font-mono text-[11px] text-[var(--text-secondary)]">
+                <span className="truncate font-mono text-xs text-[var(--text-secondary)]">
                   {saveDirCheck.resolvedPath}
                 </span>
                 <span
                   className={cn(
-                    'rounded-full px-2.5 py-0.5 text-[11px] font-medium',
+                    'rounded-full px-2.5 py-0.5 text-xs font-medium',
                     saveDirCheck.exists && saveDirCheck.isDirectory
                       ? 'ui-badge-success'
                       : 'ui-badge-danger'
@@ -1111,13 +1277,13 @@ export function GameDetailView({
                 value={backupNote}
                 onChange={(e) => setBackupNote(e.target.value)}
                 placeholder="备份备注，例如：共通线结束 / 进入个人线前（可选）"
-                className="ui-input min-w-[220px] flex-1 px-3 py-2 text-xs"
+                className="ui-input min-w-[220px] flex-1 px-3 py-2 text-sm"
               />
               <button
                 type="button"
                 disabled={backingUp || !saveDir.trim()}
                 onClick={() => void handleCreateBackup()}
-                className="accent-btn flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs cursor-pointer"
+                className="accent-btn flex items-center gap-1.5 rounded-[var(--r-sm)] px-4 py-2 text-[length:var(--fs-label)] cursor-pointer"
               >
                 <Archive className="h-3.5 w-3.5" />
                 {backingUp ? '正在备份存档...' : '立即备份存档'}
@@ -1127,7 +1293,7 @@ export function GameDetailView({
 
           <GlassCard>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+              <h3 className="text-base font-semibold text-[var(--text-primary)]">
                 历史存档备份（{backupsQuery.data?.length ?? 0}）
               </h3>
               <span className="text-xs text-[var(--text-muted)]">
@@ -1136,11 +1302,11 @@ export function GameDetailView({
             </div>
 
             {!backupsQuery.data || backupsQuery.data.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[var(--glass-border-strong)] py-12 text-center text-xs text-[var(--text-muted)]">
+              <div className="rounded-[var(--r-md)] bg-[var(--surface-subtle)] py-12 text-center text-sm text-[var(--text-muted)]">
                 暂无存档备份，设置好存档文件夹后点击上方按钮即可创建。
               </div>
             ) : (
-              <div className="space-y-2.5">
+              <div className="space-y-3">
                 {backupsQuery.data.map((b) => (
                   <div
                     key={b.id}
@@ -1148,42 +1314,92 @@ export function GameDetailView({
                   >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-semibold text-[var(--text-primary)]">
+                        <span className="text-sm font-semibold text-[var(--text-primary)]">
                           {formatDateTime(b.createdAt)}
                         </span>
-                        <span className="rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)]">
+                        <span className="rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-xs text-[var(--text-secondary)]">
                           {formatBytes(b.sizeBytes)}
                         </span>
                         {b.isAuto && (
-                          <span className="ui-badge-warning rounded-full px-2 py-0.5 text-[10px] font-medium">
+                          <span className="ui-badge-warning rounded-full px-2 py-0.5 text-xs font-medium">
                             自动保护
                           </span>
                         )}
                       </div>
                       {b.note && (
-                        <div className="mt-1 text-xs text-[var(--text-secondary)]">{b.note}</div>
+                        <div className="mt-1 text-[length:var(--fs-label)] text-[var(--text-secondary)]">{b.note}</div>
                       )}
                     </div>
 
                     <div className="flex items-center gap-2">
+                      {restorePlan?.backupId === b.id ? (
+                        <button
+                          type="button"
+                          disabled={restoringId !== null}
+                          onClick={() => setRestorePlan(null)}
+                          className="ui-btn-secondary rounded-[var(--r-sm)] px-3 py-1.5 text-xs"
+                        >
+                          取消
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={restoringId !== null}
+                          onClick={() => void handlePreviewRestore(b.id)}
+                          className="accent-pill flex items-center gap-1 rounded-[var(--r-sm)] px-3 py-1.5 text-[length:var(--fs-label)] font-medium transition hover:brightness-105 disabled:opacity-50 cursor-pointer"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          {restoringId === b.id ? '读取中...' : '恢复此存档'}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        disabled={restoringId === b.id}
-                        onClick={() => void handleRestoreBackup(b.id)}
-                        className="accent-pill flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium transition hover:brightness-105 disabled:opacity-50 cursor-pointer"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        {restoringId === b.id ? '恢复中...' : '恢复此存档'}
-                      </button>
-                      <button
-                        type="button"
+                        disabled={restoringId !== null || restorePlan?.backupId === b.id}
                         onClick={() => void handleDeleteBackup(b.id)}
-                        className="rounded-lg p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--danger-bg)] hover:text-[var(--danger-text)] cursor-pointer"
+                        className="rounded-[var(--r-sm)] p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--danger-bg)] hover:text-[var(--danger-text)] cursor-pointer"
                         title="删除备份"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
+                    {restorePlan?.backupId === b.id && (
+                      <div className="w-full space-y-2 border-t border-[var(--glass-border)] pt-3 text-xs text-[var(--text-secondary)]">
+                        <p className="break-all">
+                          将自动备份当前进度，再用此快照替换 {restorePlan.resolvedPath} 的内容。
+                        </p>
+                        {restorePlan.extraFiles.length > 0 && (
+                          <>
+                            <p>以下文件不在快照中。请勾选需要原地保留的文件，其余文件仅保留在保护备份中。</p>
+                            <div className="max-h-44 space-y-1 overflow-y-auto">
+                              {restorePlan.extraFiles.map((file) => (
+                                <label key={file} className="flex items-center gap-2 break-all py-1">
+                                  <input
+                                    type="checkbox"
+                                    disabled={restoringId !== null}
+                                    checked={restorePlan.keepFiles.includes(file)}
+                                    onChange={(e) => setRestorePlan({
+                                      ...restorePlan,
+                                      keepFiles: e.target.checked
+                                        ? [...restorePlan.keepFiles, file]
+                                        : restorePlan.keepFiles.filter((name) => name !== file)
+                                    })}
+                                  />
+                                  {file}
+                                </label>
+                              ))}
+                            </div>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          disabled={restoringId !== null}
+                          onClick={() => void handleRestoreBackup()}
+                          className="accent-btn rounded-[var(--r-sm)] px-3 py-1.5 text-[length:var(--fs-label)] disabled:opacity-50 cursor-pointer"
+                        >
+                          {restoringId === b.id ? '恢复中...' : '确认恢复'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1196,7 +1412,7 @@ export function GameDetailView({
       {tab === 'sessions' && (
         <GlassCard>
           <div className="mb-4 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+            <h3 className="text-base font-semibold text-[var(--text-primary)]">
               游玩记录（最近 {sessionsQuery.data?.length ?? 0} 次）
             </h3>
             <span className="text-xs text-[var(--text-muted)]">
@@ -1204,20 +1420,20 @@ export function GameDetailView({
             </span>
           </div>
           {!sessionsQuery.data || sessionsQuery.data.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[var(--glass-border-strong)] py-12 text-center text-xs text-[var(--text-muted)]">
+            <div className="rounded-[var(--r-md)] bg-[var(--surface-subtle)] py-12 text-center text-sm text-[var(--text-muted)]">
               暂无游玩记录，点击上方「开始游玩」后会自动为你记录每次游玩时长。
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {sessionsQuery.data.map((s) => (
                 <div
                   key={s.id}
-                  className="glass-subtle flex items-center justify-between px-4 py-3 text-xs"
+                  className="glass-subtle flex items-center justify-between px-4 py-3 text-[length:var(--fs-label)]"
                 >
                   <div className="text-[var(--text-secondary)]">
                     {formatDateTime(s.startedAt)} ~ {formatDateTime(s.endedAt)}
                   </div>
-                  <div className="font-semibold text-[var(--accent-color)]">
+                  <div className="font-semibold text-[var(--accent-text)]">
                     {formatPlaytime(s.durationSec)}
                   </div>
                 </div>

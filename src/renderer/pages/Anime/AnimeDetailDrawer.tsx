@@ -7,7 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
-  ExternalLink,
+  EyeOff,
   Film,
   FolderOpen,
   Loader2,
@@ -508,7 +508,6 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
   const handlePlayRuleEpisode = useCallback(
     async (
       epItem: AnimeSourceEpisode,
-      useMpvDirectly: boolean,
       overrideBgmEp?: BgmEpisode | null,
       explicitStartSec?: number
     ) => {
@@ -537,70 +536,55 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
         const channelName = channel?.name
         const title = detail.subject.nameCn || detail.subject.name
 
-        if (useMpvDirectly) {
-          await window.api.player.launchMpv({
-            urlOrPath: stream.url,
-            title: `${title} - ${epItem.title}`,
-            startPositionSec: startPos,
-            headers: stream.headers,
-            bangumiSubjectId: subjectId,
-            episodeId: matchedBgmEp?.id,
-            episodeSort: matchedBgmEp?.sort ?? epItem.sortGuess ?? undefined,
-            sourceId: activeSourceItem.sourceId,
-            channelName
-          })
-          pushToast(`已用外部播放器打开：${epItem.title}`, 'success')
-        } else {
-          const playlist = (channel?.episodes ?? []).map((ep, idx) => {
-            const bgmEp =
-              ep.sortGuess !== null
-                ? detail.episodes.find((e) => e.sort === ep.sortGuess && e.type === 0)
-                : undefined
-            const epHist = bgmEp ? historyByEp.get(bgmEp.id) : undefined
-            return {
-              id: `${activeSourceItem.sourceId}-${idx}-${ep.url}`,
-              title,
-              episodeTitle: ep.title,
-              bangumiSubjectId: subjectId,
-              episodeId: bgmEp?.id,
-              episodeSort: bgmEp?.sort ?? ep.sortGuess ?? undefined,
-              sourceId: activeSourceItem.sourceId,
-              sourcePageUrl: ep.url,
-              channelName,
-              watched: Boolean(epHist?.completed),
-              savedPositionSec: epHist?.positionSec,
-              savedDurationSec: epHist?.durationSec
-            }
-          })
-          const activeIdx = (channel?.episodes ?? []).findIndex(
-            (ep) => ep.url === epItem.url
-          )
-
-          openInPlayer({
+        const playlist = (channel?.episodes ?? []).map((ep, idx) => {
+          const bgmEp =
+            ep.sortGuess !== null
+              ? detail.episodes.find((e) => e.sort === ep.sortGuess && e.type === 0)
+              : undefined
+          const epHist = bgmEp ? historyByEp.get(bgmEp.id) : undefined
+          return {
+            id: `${activeSourceItem.sourceId}-${idx}-${ep.url}`,
             title,
-            episodeTitle: epItem.title,
-            url: stream.url,
-            isHls: stream.isHls,
-            headers: stream.headers,
+            episodeTitle: ep.title,
             bangumiSubjectId: subjectId,
-            episodeId: matchedBgmEp?.id,
-            episodeSort: matchedBgmEp?.sort ?? epItem.sortGuess ?? undefined,
+            episodeId: bgmEp?.id,
+            episodeSort: bgmEp?.sort ?? ep.sortGuess ?? undefined,
             sourceId: activeSourceItem.sourceId,
+            sourcePageUrl: ep.url,
             channelName,
-            startPositionSec: startPos,
-            subjectCoverUrl: detail.subject.coverUrl,
-            playlist: playlist.length > 0 ? playlist : undefined,
-            activePlaylistIndex: activeIdx >= 0 ? activeIdx : undefined,
-            btSourceContext: {
-              keyword: detail.subject.nameCn || detail.subject.name,
-              altKeyword:
-                detail.subject.name && detail.subject.name !== detail.subject.nameCn
-                  ? detail.subject.name
-                  : undefined,
-              subjectId
-            }
-          })
-        }
+            watched: Boolean(epHist?.completed),
+            savedPositionSec: epHist?.positionSec,
+            savedDurationSec: epHist?.durationSec
+          }
+        })
+        const activeIdx = (channel?.episodes ?? []).findIndex(
+          (ep) => ep.url === epItem.url
+        )
+
+        openInPlayer({
+          title,
+          episodeTitle: epItem.title,
+          url: stream.url,
+          isHls: stream.isHls,
+          headers: stream.headers,
+          bangumiSubjectId: subjectId,
+          episodeId: matchedBgmEp?.id,
+          episodeSort: matchedBgmEp?.sort ?? epItem.sortGuess ?? undefined,
+          sourceId: activeSourceItem.sourceId,
+          channelName,
+          startPositionSec: startPos,
+          subjectCoverUrl: detail.subject.coverUrl,
+          playlist: playlist.length > 0 ? playlist : undefined,
+          activePlaylistIndex: activeIdx >= 0 ? activeIdx : undefined,
+          btSourceContext: {
+            keyword: detail.subject.nameCn || detail.subject.name,
+            altKeyword:
+              detail.subject.name && detail.subject.name !== detail.subject.nameCn
+                ? detail.subject.name
+                : undefined,
+            subjectId
+          }
+        })
       } catch (err) {
         pushToast(
           formatUserError(err, '解析播放地址失败，请尝试切换其他线路'),
@@ -642,7 +626,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
           (item) => item.sortGuess === ep.sort
         )
         if (matchedRuleEp) {
-          await handlePlayRuleEpisode(matchedRuleEp, false, ep, explicitStartSec)
+          await handlePlayRuleEpisode(matchedRuleEp, ep, explicitStartSec)
           return
         }
       }
@@ -907,86 +891,98 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
   }, [totalEpDisplay, localWatchStats, historyByEp])
 
   return (
-    <div className="flex w-full flex-col gap-6 pb-10">
-      {/* 顶部返回导航条 */}
-      <div className="flex items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={onClose}
-          className="ui-btn-secondary flex cursor-pointer items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-medium"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          返回追番列表
-        </button>
-
-        <div className="flex items-center gap-2">
-          {subjectDownloads.length > 0 && (
+    <div className="flex w-full flex-col gap-[var(--space-block)] pb-10">
+      {isLoading || !detail ? (
+        <>
+          <div className="flex items-center justify-between gap-3">
             <button
               type="button"
-              onClick={openDownloadManager}
-              className="ui-btn-secondary flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium"
+              onClick={onClose}
+              className="ui-btn-secondary inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[var(--r-sm)] px-3.5 text-[length:var(--fs-label)] font-medium"
             >
-              <Download
-                className={`h-3.5 w-3.5 ${
-                  subjectActiveDownloads.length > 0
-                    ? 'text-[var(--accent-color)]'
-                    : 'text-[var(--success-text)]'
-                }`}
-              />
-              {subjectActiveDownloads.length > 0
-                ? `下载中 (${subjectActiveDownloads.length})`
-                : `已下载 (${subjectCompletedDownloads.length})`}
+              <ArrowLeft className="h-4 w-4" />
+              返回追番列表
             </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => void refetch()}
-            disabled={isFetching}
-            className="ui-btn-secondary flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-2 text-xs disabled:opacity-50"
-            title="刷新番剧信息与进度"
+          </div>
+          <GlassCard
+            padding="lg"
+            className="flex items-center justify-center py-24 text-sm text-[var(--text-muted)]"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} />
-            刷新
-          </button>
-        </div>
-      </div>
-
-      {isLoading || !detail ? (
-        <GlassCard
-          padding="lg"
-          className="flex items-center justify-center py-24 text-sm text-[var(--text-muted)]"
-        >
-          <Loader2 className="mr-2.5 h-5 w-5 animate-spin text-[var(--accent-color)]" />
-          正在加载番剧信息与选集列表...
-        </GlassCard>
+            <Loader2 className="mr-2.5 h-5 w-5 animate-spin text-[var(--accent-color)]" />
+            正在加载番剧信息与选集列表...
+          </GlassCard>
+        </>
       ) : (
         <>
-          {/* 沉浸式氛围 Hero 横幅 */}
-          <GlassCard padding="none" className="relative overflow-hidden">
-            {/* 柔和背景氛围图 */}
-            {detail.subject.coverUrl && (
+          {/* 沉浸式主视觉区（与 Galgame 详情页保持一致结构） */}
+          <section className="relative overflow-hidden rounded-[var(--r-lg)]">
+            {detail.subject.coverUrl ? (
               <div className="pointer-events-none absolute inset-0 overflow-hidden">
                 <img
                   src={detail.subject.coverUrl}
                   alt=""
                   aria-hidden="true"
-                  className="h-full w-full scale-110 object-cover opacity-25 blur-2xl"
+                  className={`h-full w-full object-cover object-center ${
+                    blurred
+                      ? 'scale-125 opacity-35 blur-3xl'
+                      : 'scale-110 opacity-60 blur-2xl'
+                  }`}
                 />
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    background:
-                      'linear-gradient(115deg, var(--hero-fade) 18%, var(--hero-fade) 60%, transparent 130%)'
-                  }}
-                />
+                <div className="detail-hero-scrim absolute inset-0" />
               </div>
+            ) : (
+              <div className="hero-empty-bg pointer-events-none absolute inset-0" />
             )}
 
-            <div className="relative z-10 flex flex-col gap-7 p-6 sm:p-8 md:flex-row md:items-start">
-              {/* 左侧海报 */}
-              <div className="mx-auto w-44 shrink-0 overflow-hidden rounded-2xl border border-[var(--glass-border-strong)] bg-[var(--surface-subtle)] shadow-xl sm:w-48 md:mx-0">
-                <div className="aspect-[3/4] w-full">
+            <div className="relative z-10 flex flex-col gap-6 px-6 pt-5 pb-7 sm:px-8 sm:pt-6 sm:pb-8">
+              {/* 顶部返回与轻量操作 */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="detail-hero-control inline-flex h-9 cursor-pointer items-center gap-1.5 px-3.5 text-[length:var(--fs-label)] font-medium"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                  返回追番列表
+                </button>
+
+                <div className="flex items-center gap-2">
+                  {subjectDownloads.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={openDownloadManager}
+                      className="detail-hero-control inline-flex h-9 cursor-pointer items-center gap-1.5 px-3 text-[length:var(--fs-label)] font-medium"
+                    >
+                      <Download
+                        className={`h-3.5 w-3.5 ${
+                          subjectActiveDownloads.length > 0
+                            ? 'text-[var(--accent-color)]'
+                            : 'text-[var(--success-text)]'
+                        }`}
+                      />
+                      {subjectActiveDownloads.length > 0
+                        ? `下载中 (${subjectActiveDownloads.length})`
+                        : `已下载 (${subjectCompletedDownloads.length})`}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => void refetch()}
+                    disabled={isFetching}
+                    className="detail-hero-control inline-flex h-9 cursor-pointer items-center gap-1.5 px-3 text-[length:var(--fs-label)] font-medium"
+                    title="刷新番剧信息与进度"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} />
+                    刷新
+                  </button>
+                </div>
+              </div>
+
+              {/* 封面 + 标题 + 信息 + 操作栏 */}
+              <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:gap-7">
+                {/* 左侧 2:3 竖版海报 */}
+                <div className="poster-cover relative aspect-[2/3] w-[152px] shrink-0 overflow-hidden rounded-[var(--r-md)] bg-[var(--surface-subtle)] sm:w-[168px]">
                   {detail.subject.coverUrl ? (
                     <img
                       src={detail.subject.coverUrl}
@@ -1000,156 +996,171 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                       <Tv className="h-10 w-10 opacity-40" />
                     </div>
                   )}
-                </div>
-              </div>
 
-              {/* 右侧作品元数据与操作区 */}
-              <div className="flex min-w-0 flex-1 flex-col gap-4">
-                <div>
-                  <h1 className="text-2xl leading-snug font-bold text-[var(--text-primary)]">
-                    {primaryTitle}
-                  </h1>
-                  {detail.subject.name && detail.subject.name !== primaryTitle && (
-                    <p className="mt-1 text-sm text-[var(--text-muted)]">
-                      {detail.subject.name}
-                    </p>
-                  )}
-                </div>
-
-                {/* 评分 / 放送日 / 本地集数统计 */}
-                <div className="flex flex-wrap items-center gap-2.5 text-xs">
-                  {detail.subject.score !== null && (
-                    <span className="ui-badge-warning inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold">
-                      <Star className="h-3.5 w-3.5 fill-current" />
-                      {detail.subject.score.toFixed(1)}
-                    </span>
-                  )}
-                  {detail.subject.date && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-chip)] px-3 py-1 text-[var(--text-secondary)]">
-                      <Calendar className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                      {detail.subject.date} 开播
-                    </span>
-                  )}
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-chip)] px-3 py-1 text-[var(--text-secondary)]">
-                    <Film className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                    {localStatBadgeText}
-                  </span>
-                </div>
-
-                {/* 作品标签 */}
-                {detail.subject.tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {detail.subject.tags.slice(0, 8).map((tag) => (
-                      <span
-                        key={tag}
-                        className="rounded-lg border border-[var(--glass-border)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
-                      >
-                        {tag}
+                  {blurred && (
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/40">
+                      <span className="flex items-center gap-1 rounded-[var(--r-sm)] bg-black/75 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-sm">
+                        <EyeOff className="h-3.5 w-3.5" />
+                        隐私模糊
                       </span>
-                    ))}
-                  </div>
-                )}
+                    </div>
+                  )}
+                </div>
 
-                {/* 简介 */}
-                {summaryText && (
-                  <div className="space-y-1">
-                    <p
-                      className={`text-xs leading-6 text-[var(--text-secondary)] ${
-                        expandSummary ? '' : 'line-clamp-3'
-                      }`}
-                    >
-                      {summaryText}
-                    </p>
-                    {summaryText.length > 110 && (
-                      <button
-                        type="button"
-                        onClick={() => setExpandSummary((v) => !v)}
-                        className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[var(--accent-color)] hover:underline"
-                      >
-                        {expandSummary ? (
-                          <>
-                            收起简介 <ChevronUp className="h-3.5 w-3.5" />
-                          </>
-                        ) : (
-                          <>
-                            展开全部简介 <ChevronDown className="h-3.5 w-3.5" />
-                          </>
-                        )}
-                      </button>
+                {/* 右侧标题、元数据与行动区 */}
+                <div className="flex min-w-0 flex-1 flex-col gap-3.5">
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h1 className="text-[length:var(--fs-h1)] leading-tight font-bold tracking-tight text-[var(--text-primary)]">
+                        {primaryTitle}
+                      </h1>
+                      {detail.subject.isNsfw && (
+                        <span className="ui-badge-danger rounded-full px-2.5 py-0.5 text-xs font-medium">
+                          隐私保护
+                        </span>
+                      )}
+                    </div>
+                    {detail.subject.name && detail.subject.name !== primaryTitle && (
+                      <p className="text-sm text-[var(--text-muted)]">
+                        {detail.subject.name}
+                      </p>
                     )}
                   </div>
-                )}
 
-                {/* 立即观看/继续观看按钮 + 下载按钮 + 追番状态切换（整排严格等高对齐） */}
-                <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                  <button
-                    type="button"
-                    disabled={isAnyPlaybackStarting}
-                    onClick={() =>
-                      void handleDirectPlayEpisode(
-                        localWatchStats.targetEpisode,
-                        'hero',
-                        localWatchStats.startPositionSec
-                      )
-                    }
-                    className="accent-btn inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-4 text-xs font-semibold shadow-sm"
-                  >
-                    {startingSourceTrigger === 'hero' && startingEpId !== null ? (
-                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                    ) : (
-                      <Play className="h-3.5 w-3.5 shrink-0 fill-current" />
+                  {/* 评分 · 开播日 · 本地集数统计 */}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[length:var(--fs-label)] text-[var(--text-secondary)]">
+                    {detail.subject.score !== null && (
+                      <span className="ui-badge-warning inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold">
+                        <Star className="h-3.5 w-3.5 fill-current" />
+                        {detail.subject.score.toFixed(1)}
+                      </span>
                     )}
-                    {startingSourceTrigger === 'hero' && startingEpId !== null
-                      ? '正在准备播放...'
-                      : localWatchStats.heroLabel}
-                  </button>
+                    {detail.subject.date && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <Calendar className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                        {detail.subject.date} 开播
+                      </span>
+                    )}
+                    {detail.subject.date && (
+                      <span className="text-[var(--text-muted)]">·</span>
+                    )}
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+                      <Film className="h-3.5 w-3.5 text-[var(--accent-color)]" />
+                      {localStatBadgeText}
+                    </span>
+                  </div>
 
-                  <button
-                    type="button"
-                    disabled={detail.episodes.length === 0}
-                    onClick={handleToggleDownloadSelectMode}
-                    className={`inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-4 text-xs font-medium transition ${
-                      downloadSelectMode
-                        ? 'accent-pill shadow-xs'
-                        : 'ui-btn-secondary'
-                    }`}
-                    title={
-                      downloadSelectMode
-                        ? '退出勾选下载模式'
-                        : '勾选下方剧集并选择片源批量下载'
-                    }
-                  >
-                    <Download className="h-3.5 w-3.5 shrink-0" />
-                    {downloadSelectMode ? '取消勾选' : '下载'}
-                  </button>
-
-                  <div className="inline-flex h-9 shrink-0 items-center rounded-xl border border-[var(--glass-border)] bg-[var(--surface-subtle)]">
-                    {COLLECTION_OPTIONS.map((opt, idx) => {
-                      const active = detail.collectionType === opt.type
-                      const isFirst = idx === 0
-                      const isLast = idx === COLLECTION_OPTIONS.length - 1
-                      return (
-                        <button
-                          key={opt.type}
-                          type="button"
-                          onClick={() => void handleChangeCollection(opt.type)}
-                          className={`inline-flex cursor-pointer items-center justify-center whitespace-nowrap px-3.5 text-xs font-medium transition ${
-                            active
-                              ? `accent-btn relative z-10 h-9 rounded-xl shadow-xs ${
-                                  isFirst ? '-ml-px' : ''
-                                } ${isLast ? '-mr-px' : ''}`
-                              : 'h-full rounded-[11px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
-                          }`}
+                  {/* 作品标签 */}
+                  {detail.subject.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {detail.subject.tags.slice(0, 8).map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-full bg-[var(--surface-chip)] px-2.5 py-0.5 text-xs text-[var(--text-secondary)]"
                         >
-                          {opt.label}
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* 简介 */}
+                  {summaryText && (
+                    <div className="space-y-1">
+                      <p
+                        className={`text-sm leading-6 text-[var(--text-secondary)] ${
+                          expandSummary ? '' : 'line-clamp-2'
+                        }`}
+                      >
+                        {summaryText}
+                      </p>
+                      {summaryText.length > 90 && (
+                        <button
+                          type="button"
+                          onClick={() => setExpandSummary((v) => !v)}
+                          className="inline-flex cursor-pointer items-center gap-1 text-[length:var(--fs-label)] font-medium text-[var(--accent-text)] hover:underline"
+                        >
+                          {expandSummary ? (
+                            <>
+                              收起简介 <ChevronUp className="h-3.5 w-3.5" />
+                            </>
+                          ) : (
+                            <>
+                              展开全部简介 <ChevronDown className="h-3.5 w-3.5" />
+                            </>
+                          )}
                         </button>
-                      )
-                    })}
+                      )}
+                    </div>
+                  )}
+
+                  {/* 主行动行：唯一醒目播放按钮 + 下载 + 追番状态切换 */}
+                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      disabled={isAnyPlaybackStarting}
+                      onClick={() =>
+                        void handleDirectPlayEpisode(
+                          localWatchStats.targetEpisode,
+                          'hero',
+                          localWatchStats.startPositionSec
+                        )
+                      }
+                      className="accent-btn inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--r-sm)] px-5 text-sm font-semibold shadow-sm"
+                    >
+                      {startingSourceTrigger === 'hero' && startingEpId !== null ? (
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                      ) : (
+                        <Play className="h-4 w-4 shrink-0 fill-current" />
+                      )}
+                      {startingSourceTrigger === 'hero' && startingEpId !== null
+                        ? '正在准备播放...'
+                        : localWatchStats.heroLabel}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={detail.episodes.length === 0}
+                      onClick={handleToggleDownloadSelectMode}
+                      className={`inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--r-sm)] px-4 text-[length:var(--fs-label)] font-medium transition ${
+                        downloadSelectMode
+                          ? 'accent-pill shadow-xs'
+                          : 'detail-hero-control'
+                      }`}
+                      title={
+                        downloadSelectMode
+                          ? '退出勾选下载模式'
+                          : '勾选下方剧集并选择片源批量下载'
+                      }
+                    >
+                      <Download className="h-3.5 w-3.5 shrink-0" />
+                      {downloadSelectMode ? '取消勾选' : '下载'}
+                    </button>
+
+                    <div className="detail-hero-control inline-flex h-10 shrink-0 items-center p-1">
+                      {COLLECTION_OPTIONS.map((opt) => {
+                        const active = detail.collectionType === opt.type
+                        return (
+                          <button
+                            key={opt.type}
+                            type="button"
+                            onClick={() => void handleChangeCollection(opt.type)}
+                            className={`inline-flex h-full cursor-pointer items-center justify-center whitespace-nowrap rounded-[var(--r-sm)] px-3 text-[length:var(--fs-label)] font-medium transition ${
+                              active
+                                ? 'accent-pill font-semibold'
+                                : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        )
+                      })}
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
-          </GlassCard>
+          </section>
 
           {/* 当前番剧的批量下载状态条（仅当本番剧存在下载任务时展示） */}
           {subjectDownloads.length > 0 && (
@@ -1157,9 +1168,9 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
               padding="md"
               className="flex flex-wrap items-center justify-between gap-3"
             >
-              <div className="flex min-w-0 items-center gap-2.5 text-xs">
+              <div className="flex min-w-0 items-center gap-2.5 text-[length:var(--fs-label)]">
                 <div
-                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--r-sm)] ${
                     subjectActiveDownloads.length > 0
                       ? 'bg-[var(--accent-soft)] text-[var(--accent-color)]'
                       : 'bg-[var(--success-bg)] text-[var(--success-text)]'
@@ -1177,7 +1188,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                       ? `正在批量下载：进行中 ${subjectActiveDownloads.length} 项，已完成 ${subjectCompletedDownloads.length} / ${subjectDownloads.length} 项`
                       : `批量下载已结束：已完成 ${subjectCompletedDownloads.length} / ${subjectDownloads.length} 项`}
                   </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
+                  <div className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
                     保存目录：{subjectDownloads[0].saveDir}
                   </div>
                 </div>
@@ -1189,7 +1200,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                   onClick={() =>
                     void window.api.shell.openPath(subjectDownloads[0].saveDir)
                   }
-                  className="ui-btn-secondary inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-medium"
+                  className="ui-btn-secondary inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--r-sm)] px-3 text-[length:var(--fs-label)] font-medium"
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
                   打开文件夹
@@ -1197,7 +1208,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                 <button
                   type="button"
                   onClick={openDownloadManager}
-                  className="accent-btn inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-xs"
+                  className="accent-btn inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--r-sm)] px-3.5 text-[length:var(--fs-label)]"
                 >
                   查看进度
                 </button>
@@ -1215,11 +1226,11 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                   </h2>
 
                   {hasSpecialEpisodes && (
-                    <div className="flex items-center gap-1 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-subtle)] p-0.5 text-xs">
+                    <div className="flex items-center gap-1 rounded-[var(--r-sm)] bg-[var(--surface-subtle)] p-0.5 text-[length:var(--fs-label)]">
                       <button
                         type="button"
                         onClick={() => setEpFilter('main')}
-                        className={`cursor-pointer rounded-lg px-2.5 py-1 font-medium transition ${
+                        className={`cursor-pointer rounded-[var(--r-sm)] px-2.5 py-1 font-medium transition ${
                           epFilter === 'main'
                             ? 'accent-pill'
                             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1230,7 +1241,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                       <button
                         type="button"
                         onClick={() => setEpFilter('all')}
-                        className={`cursor-pointer rounded-lg px-2.5 py-1 font-medium transition ${
+                        className={`cursor-pointer rounded-[var(--r-sm)] px-2.5 py-1 font-medium transition ${
                           epFilter === 'all'
                             ? 'accent-pill'
                             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1243,10 +1254,10 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                 </div>
 
                 {downloadSelectMode ? (
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-[length:var(--fs-label)]">
                     <span className="text-[var(--text-secondary)]">
                       已选{' '}
-                      <strong className="font-semibold text-[var(--accent-color)]">
+                      <strong className="font-semibold text-[var(--accent-text)]">
                         {selectedDownloadEpIds.size}
                       </strong>{' '}
                       集（支持 Shift 连选）
@@ -1255,7 +1266,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                     <button
                       type="button"
                       onClick={handleToggleSelectAllDownload}
-                      className="ui-btn-secondary inline-flex h-7 cursor-pointer items-center justify-center whitespace-nowrap rounded-lg px-2.5 text-xs font-medium"
+                      className="ui-btn-secondary inline-flex h-8 cursor-pointer items-center justify-center whitespace-nowrap rounded-[var(--r-sm)] px-2.5 text-[length:var(--fs-label)] font-medium"
                     >
                       {allFilteredSelected ? '取消全选' : `全选 (${filteredEpisodes.length})`}
                     </button>
@@ -1263,7 +1274,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                     <button
                       type="button"
                       onClick={handleToggleDownloadSelectMode}
-                      className="ui-btn-secondary inline-flex h-7 cursor-pointer items-center justify-center whitespace-nowrap rounded-lg px-2.5 text-xs font-medium"
+                      className="ui-btn-secondary inline-flex h-8 cursor-pointer items-center justify-center whitespace-nowrap rounded-[var(--r-sm)] px-2.5 text-[length:var(--fs-label)] font-medium"
                     >
                       取消
                     </button>
@@ -1272,16 +1283,16 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                       type="button"
                       disabled={selectedDownloadEpIds.size === 0}
                       onClick={() => setShowBatchDownloadModal(true)}
-                      className="accent-btn inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 text-xs font-semibold shadow-xs"
+                      className="accent-btn inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--r-sm)] px-3.5 text-[length:var(--fs-label)] font-semibold shadow-xs"
                     >
                       <Download className="h-3.5 w-3.5" />
                       确定选源 ({selectedDownloadEpIds.size})
                     </button>
                   </div>
                 ) : (
-                  <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                  <div className="flex items-center gap-2 text-[length:var(--fs-label)] text-[var(--text-muted)]">
                     {startingSourceTrigger === 'episode' && startingEpId !== null ? (
-                      <span className="inline-flex items-center gap-1.5 text-[var(--accent-color)]">
+                      <span className="inline-flex items-center gap-1.5 text-[var(--accent-text)]">
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         正在匹配片源并打开播放器...
                       </span>
@@ -1293,12 +1304,12 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
               </div>
 
               {visibleEpisodes.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[var(--glass-border-strong)] py-8 text-center text-xs text-[var(--text-muted)]">
+                <div className="rounded-[var(--r-md)] bg-[var(--surface-subtle)] py-8 text-center text-sm text-[var(--text-muted)]">
                   暂无分集信息
                 </div>
               ) : (
                 <>
-                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+                  <div className="grid grid-cols-2 gap-[var(--space-item)] sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
                     {visibleEpisodes.map((ep, idx) => {
                       const hist = historyByEp.get(ep.id)
                       const locallyWatched = Boolean(hist?.completed)
@@ -1342,24 +1353,24 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                             }
                           }}
                           title={`${formatEpisodeLabel(ep)} ${ep.nameCn || ep.name || ''}${ep.airdate ? ` (${ep.airdate})` : ''}`}
-                          className={`group relative flex cursor-pointer flex-col justify-between overflow-hidden rounded-xl border transition ${
+                          className={`group relative flex cursor-pointer flex-col justify-between overflow-hidden rounded-[var(--r-md)] transition ${
                             isCheckedForDownload
-                              ? 'border-[var(--accent-color)] bg-[var(--accent-soft)] shadow-xs'
+                              ? 'bg-[var(--accent-soft)] ring-2 ring-[var(--accent-color)] shadow-xs'
                               : isStartingThis
-                                ? 'border-[var(--accent-color)] bg-[var(--accent-soft)]'
+                                ? 'bg-[var(--accent-soft)] ring-2 ring-[var(--accent-color)]'
                                 : isLatestLocal && !downloadSelectMode
-                                  ? 'border-[var(--accent-border)] bg-[var(--accent-soft)]/50 hover:border-[var(--accent-color)]'
+                                  ? 'bg-[var(--accent-soft)]/70 ring-1 ring-[var(--accent-border)] hover:bg-[var(--accent-soft)]'
                                   : locallyWatched && !downloadSelectMode
-                                    ? 'border-[var(--success-border)] bg-[var(--success-bg)] hover:border-[var(--accent-border)]'
-                                    : 'border-[var(--glass-border)] bg-[var(--surface-subtle)] hover:border-[var(--accent-border)] hover:bg-[var(--surface-hover)]'
+                                    ? 'bg-[var(--success-bg)] hover:bg-[var(--surface-hover)]'
+                                    : 'bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)]'
                           }`}
                         >
                           <div className="p-3">
                             <div className="flex items-center justify-between gap-2">
                               <span
-                                className={`text-xs font-semibold ${
+                                className={`text-[length:var(--fs-label)] font-semibold ${
                                   isCheckedForDownload || isStartingThis || (isLatestLocal && !downloadSelectMode)
-                                    ? 'text-[var(--accent-color)]'
+                                    ? 'text-[var(--accent-text)]'
                                     : 'text-[var(--text-primary)]'
                                 }`}
                               >
@@ -1380,17 +1391,17 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                               ) : isStartingThis ? (
                                 <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent-color)]" />
                               ) : locallyWatched ? (
-                                <span className="shrink-0 text-[10px] font-medium text-[var(--success-text)]">
+                                <span className="shrink-0 text-xs font-medium text-[var(--success-text)]">
                                   已看
                                 </span>
                               ) : hist && hist.positionSec >= 5 ? (
-                                <span className="shrink-0 font-mono text-[10px] text-[var(--accent-color)]">
+                                <span className="shrink-0 font-mono text-xs text-[var(--accent-text)]">
                                   {formatDurationClock(hist.positionSec)}
                                 </span>
                               ) : null}
                             </div>
 
-                            <p className="mt-1.5 truncate text-[11px] text-[var(--text-muted)]">
+                            <p className="mt-1.5 truncate text-xs text-[var(--text-muted)]">
                               {subLabel}
                             </p>
                           </div>
@@ -1417,7 +1428,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                       <button
                         type="button"
                         onClick={() => setShowAllEps((v) => !v)}
-                        className="ui-btn-secondary flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs"
+                        className="ui-btn-secondary flex cursor-pointer items-center gap-1.5 rounded-[var(--r-sm)] px-4 py-1.5 text-[length:var(--fs-label)]"
                       >
                         {showAllEps ? (
                           <>
@@ -1441,13 +1452,13 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
           <div ref={sourceSectionRef}>
             <GlassCard padding="lg" className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--glass-border)] pb-4">
-                <div className="flex items-center gap-1.5 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-subtle)] p-1">
+                <div className="flex items-center gap-1 rounded-[var(--r-sm)] bg-[var(--surface-subtle)] p-1">
                   <button
                     type="button"
                     onClick={() => setSourceTab('bt')}
-                    className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+                    className={`flex cursor-pointer items-center gap-1.5 rounded-[var(--r-sm)] px-3.5 py-1.5 text-[length:var(--fs-label)] font-medium transition ${
                       sourceTab === 'bt'
-                        ? 'accent-btn'
+                        ? 'accent-pill font-semibold'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -1457,9 +1468,9 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                   <button
                     type="button"
                     onClick={() => setSourceTab('rules')}
-                    className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+                    className={`flex cursor-pointer items-center gap-1.5 rounded-[var(--r-sm)] px-3.5 py-1.5 text-[length:var(--fs-label)] font-medium transition ${
                       sourceTab === 'rules'
-                        ? 'accent-btn'
+                        ? 'accent-pill font-semibold'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -1472,13 +1483,13 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                   <button
                     type="button"
                     onClick={handleCancelSniff}
-                    className="ui-badge-warning flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium"
+                    className="ui-badge-warning flex cursor-pointer items-center gap-1.5 rounded-[var(--r-sm)] px-3.5 py-1.5 text-[length:var(--fs-label)] font-medium"
                   >
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     正在解析播放地址... 点击取消
                   </button>
                 ) : (
-                  <span className="text-xs text-[var(--text-muted)]">
+                  <span className="text-[length:var(--fs-label)] text-[var(--text-muted)]">
                     点击任意片源即可自动打开播放器观看，并自动加载弹幕
                   </span>
                 )}
@@ -1522,14 +1533,14 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                           if (e.key === 'Enter') void handleSearchSources()
                         }}
                         placeholder="输入番剧名，在已启用的自定义在线源中搜索..."
-                        className="ui-input w-full py-2 pr-3 pl-9 text-xs"
+                        className="ui-input w-full py-2 pr-3 pl-9 text-sm"
                       />
                     </div>
                     <button
                       type="button"
                       disabled={searchingSources}
                       onClick={() => void handleSearchSources()}
-                      className="accent-btn flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-5 py-2 text-xs"
+                      className="accent-btn flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[var(--r-sm)] px-5 py-2 text-[length:var(--fs-label)]"
                     >
                       {searchingSources ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1541,7 +1552,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                   </div>
 
                   {sourceErrors.length > 0 && (
-                    <div className="ui-badge-danger space-y-1 rounded-xl px-4 py-3 text-xs">
+                    <div className="ui-badge-danger space-y-1 rounded-[var(--r-md)] px-4 py-3 text-xs">
                       {sourceErrors.map((err, i) => (
                         <div key={i}>{err}</div>
                       ))}
@@ -1549,7 +1560,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                   )}
 
                   {sourceResults.length > 0 && (
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                       {sourceResults.map((item) => {
                         const active = activeSourceItem?.pageUrl === item.pageUrl
                         return (
@@ -1557,17 +1568,17 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                             key={`${item.sourceId}-${item.pageUrl}`}
                             type="button"
                             onClick={() => void handleSelectSourceItem(item)}
-                            className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3.5 py-3 text-left text-xs transition ${
+                            className={`flex cursor-pointer items-center justify-between gap-2 rounded-[var(--r-md)] px-3.5 py-3 text-left transition ${
                               active
                                 ? 'accent-pill'
-                                : 'border-[var(--glass-border)] bg-[var(--surface-subtle)] hover:border-[var(--accent-border)] hover:bg-[var(--surface-hover)]'
+                                : 'glass-subtle'
                             }`}
                           >
                             <div className="min-w-0">
-                              <div className="truncate font-semibold text-[var(--text-primary)]">
+                              <div className="truncate text-sm font-semibold text-[var(--text-primary)]">
                                 {item.title}
                               </div>
-                              <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+                              <div className="mt-1 text-xs text-[var(--text-muted)]">
                                 {item.sourceName} · 优先级 {item.tier}
                               </div>
                             </div>
@@ -1578,7 +1589,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                   )}
 
                   {loadingDetail && (
-                    <div className="flex items-center gap-2 py-4 text-xs text-[var(--text-muted)]">
+                    <div className="flex items-center gap-2 py-4 text-sm text-[var(--text-muted)]">
                       <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-color)]" />
                       正在读取线路与剧集列表...
                     </div>
@@ -1592,7 +1603,7 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                             key={ch.name + idx}
                             type="button"
                             onClick={() => setActiveChannelIdx(idx)}
-                            className={`cursor-pointer rounded-xl px-3 py-1.5 text-xs font-medium transition ${
+                            className={`cursor-pointer rounded-[var(--r-sm)] px-3 py-1.5 text-[length:var(--fs-label)] font-medium transition ${
                               activeChannelIdx === idx ? 'accent-btn' : 'ui-btn-secondary'
                             }`}
                           >
@@ -1602,33 +1613,19 @@ export function AnimeDetailDrawer({ subjectId, onClose }: AnimeDetailDrawerProps
                       </div>
 
                       {activeChannel && (
-                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
                           {activeChannel.episodes.map((epItem) => (
-                            <div
+                            <button
                               key={epItem.url}
-                              className="flex items-center justify-between gap-1.5 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs transition hover:border-[var(--accent-border)]"
+                              type="button"
+                              disabled={Boolean(resolvingUrl)}
+                              onClick={() => void handlePlayRuleEpisode(epItem)}
+                              className="glass-subtle flex min-w-0 cursor-pointer items-center gap-1.5 px-3 py-2 text-left text-[length:var(--fs-label)] font-medium text-[var(--text-primary)] hover:text-[var(--accent-text)] disabled:opacity-50"
+                              title={epItem.title}
                             >
-                              <button
-                                type="button"
-                                disabled={Boolean(resolvingUrl)}
-                                onClick={() => void handlePlayRuleEpisode(epItem, false)}
-                                className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left font-medium text-[var(--text-primary)] hover:text-[var(--accent-color)] disabled:opacity-50"
-                                title="使用内置播放器观看"
-                              >
-                                <Play className="h-3 w-3 shrink-0 fill-current" />
-                                <span className="truncate">{epItem.title}</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                disabled={Boolean(resolvingUrl)}
-                                onClick={() => void handlePlayRuleEpisode(epItem, true)}
-                                className="cursor-pointer rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
-                                title="用外部播放器打开"
-                              >
-                                <ExternalLink className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
+                              <Play className="h-3 w-3 shrink-0 fill-current" />
+                              <span className="truncate">{epItem.title}</span>
+                            </button>
                           ))}
                         </div>
                       )}

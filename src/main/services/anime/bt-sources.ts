@@ -1,4 +1,5 @@
 import { parseEpisodeGuess } from '@shared/utils/bt-files'
+import { MAGNET_TRACKERS } from './bt-config'
 import * as cheerio from 'cheerio'
 import { fetchText } from '@main/services/api/http'
 import { formatUserError } from '@shared/utils/error-message'
@@ -19,15 +20,6 @@ const DEFAULT_HEADERS: Record<string, string> = {
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
   Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8'
 }
-
-const DEFAULT_PUBLIC_TRACKERS = [
-  'udp://tracker.opentrackr.org:1337/announce',
-  'udp://open.stealth.si:80/announce',
-  'udp://tracker.torrent.eu.org:451/announce',
-  'udp://exodus.desync.com:6969/announce',
-  'https://tracker.moeblog.cn:443/announce',
-  'http://tr.bangumi.moe:6969/announce'
-]
 
 export const BT_SOURCE_META: Record<BtSourceId, { name: string }> = {
   mikan: { name: '蜜柑计划 (Mikan)' },
@@ -72,7 +64,7 @@ function buildMagnetFromHash(infoHash: string, title?: string): string {
   const cleanHash = infoHash.trim().toLowerCase()
   const params = new URLSearchParams()
   if (title) params.set('dn', title)
-  for (const tr of DEFAULT_PUBLIC_TRACKERS) {
+  for (const tr of MAGNET_TRACKERS) {
     params.append('tr', tr)
   }
   return `magnet:?xt=urn:btih:${cleanHash}&${params.toString()}`

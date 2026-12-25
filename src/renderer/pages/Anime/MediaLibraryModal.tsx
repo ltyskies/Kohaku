@@ -3,7 +3,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
   Cloud,
-  ExternalLink,
   Film,
   Folder,
   FolderOpen,
@@ -144,12 +143,9 @@ export function MediaLibraryModal({ onClose }: Props) {
     }
   }
 
-  const handlePlayBuiltIn = (item: MediaBrowseItem) => {
+  const handlePlay = (item: MediaBrowseItem) => {
     if (!item.playUrl) return
     const ext = (item.extension || '').toLowerCase()
-    if (ext === '.mkv' || ext === '.avi' || ext === '.flv') {
-      pushToast('如遇无画面或无声，可在播放器右上角一键切换外部播放器观看', 'info')
-    }
     const cleanTitle = item.name.replace(/\.[^.]+$/, '')
     const siblingVideos = (browseQuery.data?.items ?? []).filter(
       (entry) => entry.kind !== 'folder' && Boolean(entry.playUrl)
@@ -183,24 +179,6 @@ export function MediaLibraryModal({ onClose }: Props) {
     onClose()
   }
 
-  const handlePlayMpv = async (item: MediaBrowseItem) => {
-    const target = item.localFilePath || item.playUrl
-    if (!target) return
-    try {
-      await window.api.player.launchMpv({
-        urlOrPath: target,
-        title: item.name.replace(/\.[^.]+$/, ''),
-        headers: item.headers ? { extra: item.headers } : undefined
-      })
-      pushToast(`已用外部播放器打开「${item.name}」`, 'success')
-    } catch (err) {
-      pushToast(
-        formatUserError(err, '启动外部播放器失败，请在设置中检查播放器路径', '启动外部播放器失败'),
-        'error'
-      )
-    }
-  }
-
   const sourceIcon = (type: MediaSourceType) => {
     if (type === 'local') return <HardDrive className="h-4 w-4 text-[var(--success-text)]" />
     if (type === 'webdav') return <Cloud className="h-4 w-4 text-[var(--accent-color)]" />
@@ -209,14 +187,14 @@ export function MediaLibraryModal({ onClose }: Props) {
 
   return (
     <ModalOverlay onClose={onClose} closeDisabled={submitting}>
-      <div className="kohaku-modal flex h-[82vh] w-full max-w-5xl flex-col gap-5 overflow-hidden p-6">
+      <div className="kohaku-modal flex h-[82vh] w-full max-w-5xl flex-col overflow-hidden">
         {/* 顶栏 */}
-        <div className="flex items-start justify-between gap-4 border-b border-[var(--glass-border)] pb-4">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--glass-border)] px-6 py-5">
           <div>
-            <h2 className="text-lg font-bold text-[var(--text-primary)]">
+            <h2 className="text-[length:var(--fs-h2)] leading-snug font-semibold text-[var(--text-primary)]">
               本地与私有媒体库
             </h2>
-            <p className="mt-1 text-xs text-[var(--text-muted)]">
+            <p className="mt-1 text-[length:var(--fs-label)] text-[var(--text-muted)]">
               连接电脑上的番剧文件夹，或连接自己的网盘 (WebDAV) / Jellyfin 媒体库；播放时自动加载同目录剧集并支持弹幕
             </p>
           </div>
@@ -224,7 +202,7 @@ export function MediaLibraryModal({ onClose }: Props) {
             <button
               type="button"
               onClick={() => setShowAddForm((v) => !v)}
-              className="accent-btn flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs"
+              className="accent-btn flex cursor-pointer items-center gap-1.5 rounded-[var(--r-sm)] px-3.5 py-2 text-[length:var(--fs-label)]"
             >
               <Plus className="h-3.5 w-3.5" />
               {showAddForm ? '收起表单' : '添加媒体库'}
@@ -232,7 +210,7 @@ export function MediaLibraryModal({ onClose }: Props) {
             <button
               type="button"
               onClick={onClose}
-              className="ui-btn-secondary cursor-pointer rounded-xl p-2"
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[var(--r-sm)] text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
               title="关闭"
             >
               <X className="h-4 w-4" />
@@ -240,11 +218,13 @@ export function MediaLibraryModal({ onClose }: Props) {
           </div>
         </div>
 
+        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-hidden px-6 py-5">
+
         {/* 添加表单 */}
         {showAddForm && (
           <form
             onSubmit={(e) => void handleAddSource(e)}
-            className="glass-subtle grid grid-cols-1 gap-4 p-4 sm:grid-cols-2"
+            className="rounded-[var(--r-md)] bg-[var(--surface-subtle)] grid grid-cols-1 gap-4 p-4 sm:grid-cols-2"
           >
             <div className="flex flex-wrap gap-2 sm:col-span-2">
               {(
@@ -258,7 +238,7 @@ export function MediaLibraryModal({ onClose }: Props) {
                   key={t.id}
                   type="button"
                   onClick={() => setSourceType(t.id)}
-                  className={`cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-medium transition ${
+                  className={`cursor-pointer rounded-[var(--r-sm)] px-3.5 py-1.5 text-[length:var(--fs-label)] font-medium transition ${
                     sourceType === t.id ? 'accent-pill' : 'ui-btn-secondary'
                   }`}
                 >
@@ -268,7 +248,7 @@ export function MediaLibraryModal({ onClose }: Props) {
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+              <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
                 显示名称
               </label>
               <input
@@ -282,12 +262,12 @@ export function MediaLibraryModal({ onClose }: Props) {
                       ? '例如：家庭 NAS 番剧'
                       : '例如：我的 Jellyfin'
                 }
-                className="ui-input w-full px-3 py-2 text-xs"
+                className="ui-input w-full px-3 py-2 text-sm"
               />
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+              <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
                 {sourceType === 'local'
                   ? '文件夹位置'
                   : sourceType === 'webdav'
@@ -306,13 +286,13 @@ export function MediaLibraryModal({ onClose }: Props) {
                         ? 'https://nas.example.com:5006/anime'
                         : 'http://192.168.1.10:8096'
                   }
-                  className="ui-input min-w-0 flex-1 px-3 py-2 text-xs"
+                  className="ui-input min-w-0 flex-1 px-3 py-2 text-sm"
                 />
                 {sourceType === 'local' && (
                   <button
                     type="button"
                     onClick={() => void handlePickLocalDir()}
-                    className="ui-btn-secondary flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-3 text-xs"
+                    className="ui-btn-secondary flex shrink-0 cursor-pointer items-center gap-1.5 rounded-[var(--r-sm)] px-3 text-[length:var(--fs-label)]"
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
                     选择
@@ -324,18 +304,18 @@ export function MediaLibraryModal({ onClose }: Props) {
             {sourceType !== 'local' && (
               <>
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                  <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
                     {sourceType === 'webdav' ? '账号（可选）' : '用户 ID（可留空自动识别）'}
                   </label>
                   <input
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder={sourceType === 'webdav' ? '例如：admin' : '留空将自动读取首个用户'}
-                    className="ui-input w-full px-3 py-2 text-xs"
+                    className="ui-input w-full px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                  <label className="mb-1.5 block text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
                     {sourceType === 'webdav' ? '密码（本地加密保存）' : '访问密钥（本地加密保存）'}
                   </label>
                   <input
@@ -344,7 +324,7 @@ export function MediaLibraryModal({ onClose }: Props) {
                     value={credential}
                     onChange={(e) => setCredential(e.target.value)}
                     placeholder="将在本机安全加密保存"
-                    className="ui-input w-full px-3 py-2 text-xs"
+                    className="ui-input w-full px-3 py-2 text-sm"
                   />
                 </div>
               </>
@@ -354,14 +334,14 @@ export function MediaLibraryModal({ onClose }: Props) {
               <button
                 type="button"
                 onClick={() => setShowAddForm(false)}
-                className="ui-btn-secondary cursor-pointer rounded-xl px-4 py-2 text-xs"
+                className="ui-btn-secondary cursor-pointer rounded-[var(--r-sm)] px-4 py-2 text-[length:var(--fs-label)]"
               >
                 取消
               </button>
               <button
                 type="submit"
                 disabled={submitting}
-                className="accent-btn flex cursor-pointer items-center gap-1.5 rounded-xl px-5 py-2 text-xs"
+                className="accent-btn flex cursor-pointer items-center gap-1.5 rounded-[var(--r-sm)] px-5 py-2 text-[length:var(--fs-label)]"
               >
                 {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 保存媒体库
@@ -375,7 +355,7 @@ export function MediaLibraryModal({ onClose }: Props) {
           {/* 左侧媒体库列表 */}
           <div className="flex w-60 shrink-0 flex-col gap-2 overflow-y-auto border-r border-[var(--glass-border)] pr-4">
             {sources.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[var(--glass-border-strong)] px-3 py-10 text-center text-xs text-[var(--text-muted)]">
+              <div className="rounded-[var(--r-md)] bg-[var(--surface-subtle)] px-3 py-10 text-center text-sm text-[var(--text-muted)]">
                 还没有添加媒体库，点击右上角「添加媒体库」即可开始
               </div>
             ) : (
@@ -389,7 +369,7 @@ export function MediaLibraryModal({ onClose }: Props) {
                       setCurrentPath(undefined)
                       setPathHistory([])
                     }}
-                    className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-xs transition ${
+                    className={`group flex cursor-pointer items-center justify-between gap-2 rounded-[var(--r-sm)] px-3 py-2.5 text-[length:var(--fs-label)] transition ${
                       selected
                         ? 'accent-pill'
                         : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
@@ -399,7 +379,7 @@ export function MediaLibraryModal({ onClose }: Props) {
                       {sourceIcon(src.type)}
                       <div className="min-w-0">
                         <div className="truncate font-semibold">{src.name}</div>
-                        <div className="mt-0.5 truncate text-[11px] opacity-75">
+                        <div className="mt-0.5 truncate text-xs opacity-75">
                           {sourceTypeLabel(src.type)}
                         </div>
                       </div>
@@ -410,7 +390,7 @@ export function MediaLibraryModal({ onClose }: Props) {
                         e.stopPropagation()
                         void handleDeleteSource(src)
                       }}
-                      className="cursor-pointer rounded-lg p-1 opacity-0 transition group-hover:opacity-100 hover:bg-[var(--danger-bg)] hover:text-[var(--danger-text)]"
+                      className="cursor-pointer rounded-[var(--r-sm)] p-1 opacity-0 transition group-hover:opacity-100 hover:bg-[var(--danger-bg)] hover:text-[var(--danger-text)]"
                       title="移除媒体库"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -425,19 +405,19 @@ export function MediaLibraryModal({ onClose }: Props) {
           <div className="flex min-w-0 flex-1 flex-col gap-3 overflow-hidden">
             {activeSource ? (
               <>
-                <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs">
+                <div className="flex items-center justify-between gap-3 rounded-[var(--r-md)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-[length:var(--fs-label)]">
                   <div className="flex min-w-0 items-center gap-2.5">
                     {(pathHistory.length > 0 || browseQuery.data?.parentPath !== null) && (
                       <button
                         type="button"
                         onClick={handleGoBack}
-                        className="ui-btn-secondary flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-xs"
+                        className="ui-btn-secondary flex shrink-0 cursor-pointer items-center gap-1 rounded-[var(--r-sm)] px-2.5 py-1 text-[length:var(--fs-label)]"
                       >
                         <ArrowLeft className="h-3.5 w-3.5" />
                         上一级
                       </button>
                     )}
-                    <span className="truncate text-xs text-[var(--text-secondary)]">
+                    <span className="truncate text-[length:var(--fs-label)] text-[var(--text-secondary)]">
                       {browseQuery.data?.currentPath ?? activeSource.endpoint}
                     </span>
                   </div>
@@ -448,12 +428,12 @@ export function MediaLibraryModal({ onClose }: Props) {
 
                 <div className="min-h-0 flex-1 overflow-y-auto pr-1">
                   {browseQuery.isLoading ? (
-                    <div className="flex h-44 items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
+                    <div className="flex h-44 items-center justify-center gap-2 text-sm text-[var(--text-muted)]">
                       <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-color)]" />
                       正在读取文件夹内容...
                     </div>
                   ) : browseQuery.error ? (
-                    <div className="ui-badge-danger rounded-xl p-4 text-xs">
+                    <div className="ui-badge-danger rounded-[var(--r-md)] p-4 text-sm">
                       {formatUserError(
                         browseQuery.error,
                         '请检查路径或网络连接',
@@ -461,18 +441,18 @@ export function MediaLibraryModal({ onClose }: Props) {
                       )}
                     </div>
                   ) : (browseQuery.data?.items.length ?? 0) === 0 ? (
-                    <div className="flex h-44 items-center justify-center text-xs text-[var(--text-muted)]">
+                    <div className="flex h-44 items-center justify-center text-sm text-[var(--text-muted)]">
                       当前文件夹下没有子目录或可播放的视频文件
                     </div>
                   ) : (
-                    <div className="flex flex-col gap-2">
+                    <div className="flex flex-col gap-2.5">
                       {browseQuery.data?.items.map((item) =>
                         item.kind === 'folder' ? (
                           <button
                             key={item.id}
                             type="button"
                             onClick={() => handleEnterFolder(item)}
-                            className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-subtle)] px-4 py-3 text-left text-xs transition hover:border-[var(--accent-border)] hover:bg-[var(--surface-hover)]"
+                            className="glass-subtle flex cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left text-sm"
                           >
                             <div className="flex min-w-0 items-center gap-3">
                               <Folder className="h-4 w-4 shrink-0 text-[var(--warning-text)]" />
@@ -487,7 +467,7 @@ export function MediaLibraryModal({ onClose }: Props) {
                         ) : (
                           <div
                             key={item.id}
-                            className="flex items-center justify-between gap-3 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-subtle)] px-4 py-3 text-xs transition hover:border-[var(--accent-border)]"
+                            className="glass-subtle flex items-center justify-between gap-3 px-4 py-3 text-sm"
                           >
                             <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
                               <Film className="h-4 w-4 shrink-0 text-[var(--accent-color)]" />
@@ -498,9 +478,9 @@ export function MediaLibraryModal({ onClose }: Props) {
                                 >
                                   {item.name}
                                 </div>
-                                <div className="mt-1 flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-[11px] text-[var(--text-muted)]">
+                                <div className="mt-1 flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-xs text-[var(--text-muted)]">
                                   {item.extension && (
-                                    <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1.5 py-0.5 text-[10px]">
+                                    <span className="shrink-0 rounded-[var(--r-sm)] bg-[var(--surface-chip)] px-1.5 py-0.5 text-xs">
                                       {item.extension.replace('.', '').toUpperCase()}
                                     </span>
                                   )}
@@ -508,7 +488,7 @@ export function MediaLibraryModal({ onClose }: Props) {
                                     <span className="shrink-0">{formatBytes(item.sizeBytes)}</span>
                                   )}
                                   {item.guessedEpisode && (
-                                    <span className="truncate font-medium text-[var(--accent-color)]">
+                                    <span className="truncate font-medium text-[var(--accent-text)]">
                                       识别为第 {item.guessedEpisode} 集
                                     </span>
                                   )}
@@ -516,26 +496,15 @@ export function MediaLibraryModal({ onClose }: Props) {
                               </div>
                             </div>
 
-                            <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => handlePlayBuiltIn(item)}
-                                className="accent-btn flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs"
-                                title="使用内置播放器观看（支持弹幕与自动连播）"
-                              >
-                                <Play className="h-3 w-3 shrink-0 fill-current" />
-                                播放
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handlePlayMpv(item)}
-                                className="ui-btn-secondary flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs"
-                                title="使用外部播放器（MPV）打开"
-                              >
-                                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                                外部
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handlePlay(item)}
+                              className="accent-btn flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[var(--r-sm)] px-3.5 py-1.5 text-[length:var(--fs-label)]"
+                              title="播放（支持弹幕与自动连播）"
+                            >
+                              <Play className="h-3 w-3 shrink-0 fill-current" />
+                              播放
+                            </button>
                           </div>
                         )
                       )}
@@ -544,11 +513,12 @@ export function MediaLibraryModal({ onClose }: Props) {
                 </div>
               </>
             ) : (
-              <div className="flex h-full items-center justify-center text-xs text-[var(--text-muted)]">
+              <div className="flex h-full items-center justify-center text-sm text-[var(--text-muted)]">
                 请先在左侧选择或添加一个本地文件夹、WebDAV 或 Jellyfin 媒体库
               </div>
             )}
           </div>
+        </div>
         </div>
       </div>
     </ModalOverlay>

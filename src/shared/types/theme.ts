@@ -18,6 +18,7 @@ export interface ThemeConfig {
   bgBlur: number
   bgOverlayAlpha: number
   bgVignette: boolean
+  bgAmbient: boolean
   glassBlur: number
   glassAlpha: number
   radiusCard: number
@@ -104,6 +105,7 @@ export const DEFAULT_THEME_CONFIG: ThemeConfig = {
   bgBlur: 2,
   bgOverlayAlpha: 0.34,
   bgVignette: false,
+  bgAmbient: false,
   glassBlur: 18,
   glassAlpha: 0.88,
   radiusCard: 16,
@@ -129,6 +131,7 @@ export const BUILTIN_THEME_PRESETS: ThemePreset[] = [
       glassAlpha: 0.88,
       bgOverlayAlpha: 0.3,
       bgVignette: false,
+      bgAmbient: false,
       radiusCard: 16
     }
   },
@@ -146,7 +149,8 @@ export const BUILTIN_THEME_PRESETS: ThemePreset[] = [
       glassAlpha: 0.86,
       bgOverlayAlpha: 0.28,
       bgVignette: false,
-      radiusCard: 18
+      bgAmbient: false,
+      radiusCard: 16
     }
   },
   {
@@ -163,6 +167,7 @@ export const BUILTIN_THEME_PRESETS: ThemePreset[] = [
       glassAlpha: 0.88,
       bgOverlayAlpha: 0.3,
       bgVignette: false,
+      bgAmbient: false,
       radiusCard: 16
     }
   },
@@ -180,6 +185,7 @@ export const BUILTIN_THEME_PRESETS: ThemePreset[] = [
       glassAlpha: 0.78,
       bgOverlayAlpha: 0.42,
       bgVignette: false,
+      bgAmbient: false,
       radiusCard: 16
     }
   },
@@ -197,6 +203,7 @@ export const BUILTIN_THEME_PRESETS: ThemePreset[] = [
       glassAlpha: 0.78,
       bgOverlayAlpha: 0.42,
       bgVignette: false,
+      bgAmbient: false,
       radiusCard: 16
     }
   },
@@ -214,7 +221,8 @@ export const BUILTIN_THEME_PRESETS: ThemePreset[] = [
       glassAlpha: 0.76,
       bgOverlayAlpha: 0.4,
       bgVignette: false,
-      radiusCard: 18
+      bgAmbient: false,
+      radiusCard: 16
     }
   }
 ]

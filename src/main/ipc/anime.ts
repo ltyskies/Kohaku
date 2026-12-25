@@ -51,8 +51,7 @@ import {
   getBangumiSubjectDetail,
   logoutBangumi,
   searchBangumiAnime,
-  updateBangumiCollectionType,
-  updateBangumiEpisodeStatus
+  updateBangumiCollectionType
 } from '@main/services/api/bangumi'
 import { loginBangumiWithWindow } from '@main/services/api/bangumi-auth'
 import {
@@ -63,7 +62,7 @@ import {
 } from '@main/services/api/dandanplay'
 import {
   bindMpvWindowGetter,
-  getMpvStatus,
+  checkMpv,
   launchMpv,
   stopMpv
 } from '@main/services/player/mpv-bridge'
@@ -72,7 +71,6 @@ import type {
   AddSubscriptionInput,
   AnimeSourcePref,
   BgmCollectionType,
-  BgmEpisodeStatus,
   BtDownloadEnqueueItem,
   BtSearchInput,
   BtStreamStartInput,
@@ -116,12 +114,6 @@ export function registerAnimeIpc(getMainWindow: () => BrowserWindow | null): voi
   ipcMain.handle(
     IPC_CHANNELS.ANIME_BGM_SUBJECT_DETAIL,
     (_event, subjectId: number) => getBangumiSubjectDetail(subjectId)
-  )
-
-  ipcMain.handle(
-    IPC_CHANNELS.ANIME_BGM_UPDATE_EPISODE,
-    (_event, episodeId: number, status: BgmEpisodeStatus) =>
-      updateBangumiEpisodeStatus(episodeId, status)
   )
 
   ipcMain.handle(
@@ -175,8 +167,10 @@ export function registerAnimeIpc(getMainWindow: () => BrowserWindow | null): voi
     selectBtStreamFile(fileIndex)
   )
 
-  ipcMain.handle(IPC_CHANNELS.ANIME_BT_STOP_STREAM, (_event, removeCache?: boolean) =>
-    stopBtStream(Boolean(removeCache))
+  ipcMain.handle(
+    IPC_CHANNELS.ANIME_BT_STOP_STREAM,
+    (_event, removeCache?: boolean, sessionId?: string) =>
+      stopBtStream(Boolean(removeCache), sessionId)
   )
 
   ipcMain.handle(IPC_CHANNELS.ANIME_BT_GET_STATUS, () => getBtStreamStatus())
@@ -295,11 +289,11 @@ export function registerAnimeIpc(getMainWindow: () => BrowserWindow | null): voi
     launchMpv(input)
   )
 
-  ipcMain.handle(IPC_CHANNELS.PLAYER_STOP_MPV, () => {
-    stopMpv()
+  ipcMain.handle(IPC_CHANNELS.PLAYER_STOP_MPV, (_event, requestId: string) => {
+    stopMpv(requestId)
   })
 
-  ipcMain.handle(IPC_CHANNELS.PLAYER_GET_MPV_STATUS, () => getMpvStatus())
+  ipcMain.handle(IPC_CHANNELS.PLAYER_CHECK_MPV, () => checkMpv())
 
   ipcMain.handle(IPC_CHANNELS.PLAYER_PICK_LOCAL_VIDEO, async () => {
     const win = getMainWindow()

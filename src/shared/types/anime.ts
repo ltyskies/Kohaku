@@ -1,9 +1,6 @@
 export type BgmCollectionType = 1 | 2 | 3 | 4 | 5
 // 1: 想看 (wish), 2: 看过 (collect), 3: 在看 (doing), 4: 搁置 (on_hold), 5: 抛弃 (dropped)
 
-export type BgmEpisodeStatus = 0 | 1 | 2 | 3
-// 0: 未看, 1: 想看, 2: 看过, 3: 抛弃
-
 export interface BgmAnimeSubject {
   id: number
   name: string
@@ -37,7 +34,6 @@ export interface BgmEpisode {
   airdate: string
   duration: string
   type: number // 0=本篇, 1=SP, 2=OP, 3=ED
-  watchedStatus: BgmEpisodeStatus
 }
 
 export interface BgmUserProfile {
@@ -250,8 +246,6 @@ export interface SaveWatchProgressInput {
 
 export interface SaveWatchProgressResult {
   history: AnimeWatchHistoryRecord
-  autoSyncedToBgm: boolean
-  syncError?: string
 }
 
 export interface AnimeSubjectWatchSummary {
@@ -470,6 +464,7 @@ export interface BtDownloadTask {
 }
 
 export interface MpvLaunchInput {
+  requestId: string
   urlOrPath: string
   title: string
   startPositionSec?: number
@@ -482,12 +477,12 @@ export interface MpvLaunchInput {
 }
 
 export interface MpvStatusEvent {
+  requestId: string
   running: boolean
   positionSec: number
   durationSec: number
   title?: string
   error?: string
-  autoSyncedToBgm?: boolean
 }
 
 export interface PickedLocalVideo {

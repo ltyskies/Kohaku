@@ -1,8 +1,11 @@
 import AdmZip from 'adm-zip'
 import { randomUUID } from 'crypto'
-import { existsSync, lstatSync, mkdirSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import {
+  constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
+  readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync
+} from 'fs'
 import { homedir } from 'os'
-import { isAbsolute, join, relative, resolve, sep } from 'path'
+import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'path'
 import { desc, eq } from 'drizzle-orm'
 import { getDb } from '@main/db/client'
 import { gameBackups } from '@main/db/schema'
@@ -10,12 +13,19 @@ import { resolveInstallSubdir } from '@main/services/paths'
 import { getSettingsBundle } from '@main/services/settings'
 import type {
   GameBackup,
+  RestoreBackupPlan,
   RestoreBackupResult,
   SaveDirCheckResult
 } from '@shared/types'
 import { getGameById } from './library'
+import { isGameBusy } from './launcher'
 
 const MAX_BACKUPS_PER_GAME = 30
+
+function containsPath(root: string, target: string): boolean {
+  const rel = relative(root, target)
+  return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)
+}
 
 export function expandWindowsEnvVars(rawPath: string): string {
   const trimmed = rawPath.trim()
@@ -125,8 +135,7 @@ function writeGameBackup(
 
   const gameBackupDir = join(getBackupRootDir(), gameId)
   mkdirSync(gameBackupDir, { recursive: true })
-  const rel = relative(realpathSync(check.resolvedPath), realpathSync(gameBackupDir))
-  if (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)) {
+  if (containsPath(realpathSync(check.resolvedPath), realpathSync(gameBackupDir))) {
     throw new Error('备份目录不能位于存档目录内，请在设置中更换备份目录')
   }
 
@@ -198,10 +207,22 @@ function pruneGameBackups(gameId: string, protectedIds: string[]): void {
   }
 }
 
-export function restoreGameBackup(
-  gameId: string,
-  backupId: string
-): RestoreBackupResult {
+function listSaveFiles(root: string): string[] {
+  const files: string[] = []
+  function visit(dir: string) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) visit(path)
+      else if (entry.isFile()) files.push(relative(root, path))
+      else throw new Error('存档内含链接或特殊文件，请改用独立的存档目录')
+    }
+  }
+  visit(root)
+  return files.sort()
+}
+
+function readRestoreSource(gameId: string, backupId: string) {
+  if (isGameBusy(gameId)) throw new Error('请先退出游戏再恢复存档')
   const game = getGameById(gameId)
   if (!game) throw new Error('未找到对应的游戏记录')
   if (!game.saveDir?.trim()) {
@@ -220,28 +241,120 @@ export function restoreGameBackup(
   if (!existsSync(backupRow.zipPath)) {
     throw new Error(`存档快照文件已丢失：${backupRow.zipPath}`)
   }
-
-  const zip = new AdmZip(backupRow.zipPath)
-  if (!zip.test()) throw new Error('存档快照校验失败，已停止恢复')
-
-  const check = resolveSaveDir(game.saveDir)
-  if (!check.exists) {
-    mkdirSync(check.resolvedPath, { recursive: true })
+  if (statSync(backupRow.zipPath).size !== backupRow.sizeBytes) {
+    throw new Error('存档快照大小与备份记录不符，已停止恢复')
   }
 
-  // 安全策略（强制）：恢复存档前先自动备份当前存档，防误操作丢档
-  const autoBackup = writeGameBackup(gameId, {
-    note: '恢复存档前自动保护备份',
-    isAuto: true
-  })
+  const check = resolveSaveDir(game.saveDir)
+  const dir = check.resolvedPath
+  const root = check.exists ? realpathSync(dir) : dir
+  const protectedPaths = [
+    homedir(), join(homedir(), 'Documents'), join(homedir(), 'Desktop'),
+    join(homedir(), 'Downloads'), process.env.APPDATA, process.env.LOCALAPPDATA,
+    process.env.SystemRoot, process.cwd(), process.execPath, game.exePath,
+    realpathSync(backupRow.zipPath)
+  ]
+  if (
+    (check.exists && !check.isDirectory) ||
+    lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink() ||
+    dirname(root) === root ||
+    protectedPaths.some((path) => path && isAbsolute(path) && containsPath(root, path))
+  ) {
+    throw new Error('请将存档路径设为游戏专用的存档文件夹，再进行恢复')
+  }
 
-  zip.extractAllTo(check.resolvedPath, true)
-  // 解压失败时保留全部快照，确保可从保护备份回退。
-  pruneGameBackups(gameId, [backupId, autoBackup.id])
+  const zip = new AdmZip(backupRow.zipPath)
+  const archived = new Set<string>()
+  for (const entry of zip.getEntries()) {
+    const name = normalize(entry.entryName)
+    if (isAbsolute(name) || name.includes(':') || !containsPath(dir, join(dir, name))) {
+      throw new Error('存档快照中含有无效路径，已停止恢复')
+    }
+    if (!entry.isDirectory) archived.add(name.toLowerCase())
+  }
+  const files = check.exists ? listSaveFiles(dir) : []
+  const extraFiles = files.filter((file) => !archived.has(file.toLowerCase()))
+  return { dir, zip, files, extraFiles }
+}
 
-  return {
-    restoredBackupId: backupId,
-    autoBackup
+export function previewGameRestore(gameId: string, backupId: string): RestoreBackupPlan {
+  const { dir, extraFiles } = readRestoreSource(gameId, backupId)
+  return { backupId, resolvedPath: dir, extraFiles, keepFiles: [] }
+}
+
+function verifySnapshot(zip: AdmZip, dir: string, expectedFiles?: string[]): void {
+  const files = new Set(listSaveFiles(dir))
+  if (expectedFiles && (expectedFiles.length !== files.size || expectedFiles.some((file) => !files.has(file)))) {
+    throw new Error('存档目录发生变化，已停止恢复')
+  }
+  for (const entry of zip.getEntries()) {
+    if (entry.isDirectory) continue
+    const file = normalize(entry.entryName)
+    if (!files.delete(file) || !entry.getData().equals(readFileSync(join(dir, file)))) {
+      throw new Error('文件与存档快照不一致，已停止恢复')
+    }
+  }
+  if (files.size) throw new Error('存档目录发生变化，已停止恢复')
+}
+
+export function restoreGameBackup(gameId: string, plan: RestoreBackupPlan): RestoreBackupResult {
+  const { backupId } = plan
+  const { dir, zip, files, extraFiles } = readRestoreSource(gameId, backupId)
+  if (
+    plan.resolvedPath !== dir ||
+    extraFiles.length !== plan.extraFiles.length ||
+    extraFiles.some((file, i) => file !== plan.extraFiles[i])
+  ) {
+    throw new Error('存档目录已变化，请重新确认要恢复的文件')
+  }
+  if (!zip.test()) throw new Error('存档快照校验失败，已停止恢复')
+  mkdirSync(dir, { recursive: true })
+  const work = mkdtempSync(join(dirname(dir), '.kohaku-restore-'))
+  const staged = join(work, 'snapshot')
+  const previous = join(work, 'previous')
+  let retainPrevious = false
+  try {
+    mkdirSync(staged)
+    zip.extractAllTo(staged, false)
+    verifySnapshot(zip, staged)
+    const autoBackup = writeGameBackup(gameId, {
+      note: '恢复存档前自动保护备份',
+      isAuto: true
+    })
+    const protection = new AdmZip(autoBackup.zipPath)
+    const keep = new Set(plan.keepFiles)
+    // 只使用主进程刚枚举出的相对路径。未选中的额外文件仍在保护备份中。
+    for (const file of extraFiles) {
+      if (!keep.has(file)) continue
+      const target = join(staged, file)
+      mkdirSync(dirname(target), { recursive: true })
+      copyFileSync(join(dir, file), target, constants.COPYFILE_EXCL)
+    }
+
+    // 两次重命名都在同一卷内进行。切换失败时先把原目录放回，绝不清理未回退的原件。
+    renameSync(dir, previous)
+    try {
+      verifySnapshot(protection, previous, files)
+      renameSync(staged, dir)
+    } catch (error) {
+      try {
+        renameSync(previous, dir)
+      } catch {
+        retainPrevious = true
+        throw new Error(`恢复中断，原存档保留在 ${previous}，也可使用自动保护备份`, { cause: error })
+      }
+      throw error
+    }
+    pruneGameBackups(gameId, [backupId, autoBackup.id])
+    return { restoredBackupId: backupId, autoBackup }
+  } finally {
+    if (!retainPrevious) {
+      try {
+        rmSync(work, { recursive: true, force: true })
+      } catch (error) {
+        console.warn('存档恢复临时目录清理失败', work, error)
+      }
+    }
   }
 }
 

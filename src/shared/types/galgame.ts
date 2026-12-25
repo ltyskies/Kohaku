@@ -168,6 +168,13 @@ export interface SaveDirCheckResult {
   isDirectory: boolean
 }
 
+export interface RestoreBackupPlan {
+  backupId: string
+  resolvedPath: string
+  extraFiles: string[]
+  keepFiles: string[]
+}
+
 export interface RestoreBackupResult {
   restoredBackupId: string
   autoBackup: GameBackup

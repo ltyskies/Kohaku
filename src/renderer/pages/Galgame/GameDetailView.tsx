@@ -389,13 +389,13 @@ export function GameDetailView({
           </div>
 
           {/* 封面 + 标题 + 信息 + 操作栏 */}
-          <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:gap-7">
+          <div className="flex flex-col gap-6 sm:flex-row sm:items-stretch sm:gap-7">
             {/* 左侧 2:3 竖版海报 */}
             <button
               type="button"
               onClick={() => void handlePickImage('cover')}
               title="点击更换封面"
-              className="poster-cover group relative aspect-[2/3] w-[152px] shrink-0 cursor-pointer overflow-hidden rounded-[var(--r-md)] bg-[var(--surface-subtle)] text-left transition-[transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 sm:w-[168px]"
+              className="poster-cover group relative aspect-[2/3] w-[152px] shrink-0 self-start cursor-pointer overflow-hidden rounded-[var(--r-md)] bg-[var(--surface-subtle)] text-left transition-[transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 sm:w-[168px]"
             >
               {game.coverUrl ? (
                 <img
@@ -427,75 +427,78 @@ export function GameDetailView({
               )}
             </button>
 
-            {/* 右侧标题、元数据与行动区 */}
-            <div className="flex min-w-0 flex-1 flex-col gap-3.5">
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h1 className="text-[length:var(--fs-h1)] leading-tight font-bold tracking-tight text-[var(--text-primary)]">
-                    {displayTitle}
-                  </h1>
-                  {game.isNsfw && (
-                    <span className="ui-badge-danger rounded-full px-2.5 py-0.5 text-xs font-medium">
-                      隐私保护
+            {/* 右侧标题、元数据与行动区（顶部与封面齐平，行动栏贴底对齐） */}
+            <div className="flex min-w-0 flex-1 flex-col justify-between gap-5">
+              <div className="flex flex-col gap-3.5">
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h1 className="text-[length:var(--fs-h1)] leading-[1.2] font-bold tracking-tight text-[var(--text-primary)]">
+                      {displayTitle}
+                    </h1>
+                    <span className="accent-pill rounded-full px-2.5 py-0.5 text-xs font-medium">
+                      {PLAY_STATUS_LABELS[game.playStatus]}
                     </span>
+                    {game.isNsfw && (
+                      <span className="ui-badge-danger rounded-full px-2.5 py-0.5 text-xs font-medium">
+                        隐私保护
+                      </span>
+                    )}
+                  </div>
+                  {game.originalTitle && game.originalTitle !== displayTitle && (
+                    <p className="text-sm leading-snug text-[var(--text-muted)]">
+                      {game.originalTitle}
+                    </p>
                   )}
                 </div>
-                {game.originalTitle && game.originalTitle !== displayTitle && (
-                  <p className="text-sm text-[var(--text-muted)]">{game.originalTitle}</p>
-                )}
-              </div>
 
-              {/* 社团 · 发售日 · 游玩时长 */}
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[length:var(--fs-label)] text-[var(--text-secondary)]">
-                {game.developer && (
-                  <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-                    <Gamepad2 className="h-3.5 w-3.5 text-[var(--accent-color)]" />
-                    {game.developer}
-                  </span>
-                )}
-                {game.developer && game.releaseDate && (
-                  <span className="text-[var(--text-muted)]">·</span>
-                )}
-                {game.releaseDate && (
+                {/* 社团 · 发售日 · 游玩时长 */}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[length:var(--fs-label)] text-[var(--text-secondary)]">
+                  {game.developer && (
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+                      <Gamepad2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-color)]" />
+                      {game.developer}
+                    </span>
+                  )}
+                  {game.developer && game.releaseDate && (
+                    <span className="text-[var(--text-muted)]/60">·</span>
+                  )}
+                  {game.releaseDate && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Calendar className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                      {game.releaseDate}
+                    </span>
+                  )}
+                  {(game.developer || game.releaseDate) && (
+                    <span className="text-[var(--text-muted)]/60">·</span>
+                  )}
                   <span className="inline-flex items-center gap-1.5">
-                    <Calendar className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                    {game.releaseDate}
+                    <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--accent-color)]" />
+                    已玩 {formatPlaytime(game.totalPlaytimeSec)}
                   </span>
-                )}
-                {(game.developer || game.releaseDate) && (
-                  <span className="text-[var(--text-muted)]">·</span>
-                )}
-                <span className="inline-flex items-center gap-1.5">
-                  <Clock className="h-3.5 w-3.5 text-[var(--accent-color)]" />
-                  已玩 {formatPlaytime(game.totalPlaytimeSec)}
-                </span>
-                <span className="text-[var(--text-muted)]">·</span>
-                <span className="accent-pill rounded-full px-2.5 py-0.5 text-xs font-medium">
-                  {PLAY_STATUS_LABELS[game.playStatus]}
-                </span>
-              </div>
-
-              {/* 作品标签预览 */}
-              {game.tags.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {game.tags.slice(0, 6).map((tag) => (
-                    <span
-                      key={tag}
-                      className="rounded-full bg-[var(--surface-chip)] px-2.5 py-0.5 text-xs text-[var(--text-secondary)]"
-                    >
-                      {tag}
-                    </span>
-                  ))}
-                  {game.tags.length > 6 && (
-                    <span className="px-1 text-xs text-[var(--text-muted)]">
-                      +{game.tags.length - 6}
-                    </span>
-                  )}
                 </div>
-              )}
+
+                {/* 作品标签预览 */}
+                {game.tags.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {game.tags.slice(0, 8).map((tag) => (
+                      <span
+                        key={tag}
+                        className="rounded-full bg-[var(--surface-chip)] px-2.5 py-1 text-xs leading-none text-[var(--text-secondary)]"
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                    {game.tags.length > 8 && (
+                      <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-1 text-xs leading-none text-[var(--text-muted)]">
+                        +{game.tags.length - 8}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {/* 主操作行：唯一醒目主按钮 + 精简次级操作 + 更多菜单 */}
-              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <div className="flex flex-wrap items-center gap-2.5">
                 {runningState ? (
                   <div className="ui-badge-success inline-flex h-10 items-center gap-2 rounded-[var(--r-sm)] px-5 text-sm font-semibold">
                     <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />

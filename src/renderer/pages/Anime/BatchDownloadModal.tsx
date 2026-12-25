@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 import {
   AlertCircle,
   Check,
+  ChevronDown,
   Copy,
   Download,
   FolderOpen,
@@ -50,6 +52,265 @@ function formatEpisodeCompactSummary(episodes: BgmEpisode[]): string {
   const sorts = episodes.map((e) => (e.type === 0 ? `第 ${e.sort} 集` : `SP ${e.sort}`))
   if (sorts.length <= 5) return sorts.join('、')
   return `${sorts.slice(0, 4).join('、')} 等共 ${sorts.length} 集`
+}
+
+function formatCandidateTags(cand: BtResourceItem): string {
+  return [
+    cand.subgroup,
+    cand.resolution,
+    cand.subtitleLang,
+    cand.isCollection ? '合集' : null,
+    cand.sizeText
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+interface EpisodeSourceSelectProps {
+  value: string
+  candidates: BtResourceItem[]
+  onChange: (value: string) => void
+}
+
+function EpisodeSourceSelect({ value, candidates, onChange }: EpisodeSourceSelectProps) {
+  const [open, setOpen] = useState(false)
+  const [menuStyle, setMenuStyle] = useState<CSSProperties | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+
+  const selectedItem = useMemo(
+    () => (value === SKIP_VALUE ? null : candidates.find((c) => c.id === value) ?? null),
+    [candidates, value]
+  )
+  const limitedCandidates = useMemo(() => {
+    const top = candidates.slice(0, 40)
+    if (selectedItem && !top.some((c) => c.id === selectedItem.id)) {
+      return [selectedItem, ...top]
+    }
+    return top
+  }, [candidates, selectedItem])
+
+  const updateMenuPosition = useCallback(() => {
+    const trigger = triggerRef.current
+    if (!trigger) return
+    const rect = trigger.getBoundingClientRect()
+    const viewportW = window.innerWidth
+    const viewportH = window.innerHeight
+    const margin = 16
+    const gap = 6
+
+    const clampedWidth = Math.max(220, Math.min(rect.width, viewportW - margin * 2))
+    const clampedLeft = Math.max(
+      margin,
+      Math.min(rect.left, viewportW - margin - clampedWidth)
+    )
+
+    const spaceBelow = viewportH - rect.bottom - margin - gap
+    const spaceAbove = rect.top - margin - gap
+    const openUpward = spaceBelow < 220 && spaceAbove > spaceBelow
+    const availableHeight = Math.max(
+      140,
+      Math.min(380, openUpward ? spaceAbove : spaceBelow)
+    )
+
+    if (openUpward) {
+      setMenuStyle({
+        position: 'fixed',
+        left: clampedLeft,
+        width: clampedWidth,
+        maxWidth: clampedWidth,
+        bottom: viewportH - rect.top + gap,
+        maxHeight: availableHeight
+      })
+    } else {
+      setMenuStyle({
+        position: 'fixed',
+        left: clampedLeft,
+        width: clampedWidth,
+        maxWidth: clampedWidth,
+        top: rect.bottom + gap,
+        maxHeight: availableHeight
+      })
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!open) return
+    updateMenuPosition()
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node | null
+      if (
+        target &&
+        (triggerRef.current?.contains(target) || menuRef.current?.contains(target))
+      ) {
+        return
+      }
+      setOpen(false)
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        event.stopImmediatePropagation()
+        setOpen(false)
+      }
+    }
+
+    const handleScroll = (event: Event) => {
+      const target = event.target as Node | null
+      if (target && menuRef.current?.contains(target)) return
+      setOpen(false)
+    }
+
+    window.addEventListener('mousedown', handleMouseDown, true)
+    window.addEventListener('keydown', handleKeyDown, true)
+    window.addEventListener('resize', updateMenuPosition)
+    window.addEventListener('scroll', handleScroll, true)
+
+    return () => {
+      window.removeEventListener('mousedown', handleMouseDown, true)
+      window.removeEventListener('keydown', handleKeyDown, true)
+      window.removeEventListener('resize', updateMenuPosition)
+      window.removeEventListener('scroll', handleScroll, true)
+    }
+  }, [open, updateMenuPosition])
+
+  const selectedTags = selectedItem ? formatCandidateTags(selectedItem) : ''
+  const triggerTooltip = selectedItem
+    ? selectedTags
+      ? `[${selectedTags}] ${selectedItem.title}`
+      : selectedItem.title
+    : '跳过本集（不下载）'
+
+  return (
+    <div className="min-w-0 flex-1">
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        title={triggerTooltip}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className="ui-input flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-[length:var(--fs-label)]"
+      >
+        <div className="min-w-0 flex-1 overflow-hidden">
+          {selectedItem ? (
+            <div className="min-w-0">
+              {selectedTags && (
+                <div className="truncate text-xs text-[var(--accent-text)]">
+                  {selectedTags}
+                </div>
+              )}
+              <div className="truncate text-[length:var(--fs-label)] font-medium text-[var(--text-primary)]">
+                {selectedItem.title}
+              </div>
+            </div>
+          ) : (
+            <span className="block truncate text-[var(--text-muted)]">
+              跳过本集（不下载）
+            </span>
+          )}
+        </div>
+        <ChevronDown
+          className={`h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform ${
+            open ? 'rotate-180' : ''
+          }`}
+        />
+      </button>
+
+      {open &&
+        menuStyle &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="listbox"
+            style={menuStyle}
+            className="app-no-drag z-[70] flex flex-col overflow-x-hidden overflow-y-auto rounded-[var(--r-md)] border border-[var(--glass-border-strong)] bg-[var(--surface-modal)] p-1.5 shadow-2xl backdrop-blur-xl"
+          >
+            <button
+              type="button"
+              role="option"
+              aria-selected={value === SKIP_VALUE}
+              onClick={() => {
+                onChange(SKIP_VALUE)
+                setOpen(false)
+              }}
+              className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-[var(--r-sm)] px-3 py-2.5 text-left text-[length:var(--fs-label)] transition ${
+                value === SKIP_VALUE
+                  ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent-text)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <span>跳过本集（不下载）</span>
+              {value === SKIP_VALUE && <Check className="h-3.5 w-3.5 shrink-0" />}
+            </button>
+
+            <div className="my-1 border-t border-[var(--glass-border)]" />
+
+            {limitedCandidates.map((cand) => {
+              const isSelected = value === cand.id
+              const tags = formatCandidateTags(cand)
+              return (
+                <button
+                  key={cand.id}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  onClick={() => {
+                    onChange(cand.id)
+                    setOpen(false)
+                  }}
+                  className={`flex w-full min-w-0 cursor-pointer items-start justify-between gap-2.5 rounded-[var(--r-sm)] px-3 py-2.5 text-left transition ${
+                    isSelected
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    {tags && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        {cand.subgroup && (
+                          <span className="accent-pill rounded-[var(--r-sm)] px-1.5 py-0.5 font-medium">
+                            {cand.subgroup}
+                          </span>
+                        )}
+                        {cand.resolution && (
+                          <span className="rounded-[var(--r-sm)] bg-[var(--surface-chip)] px-1.5 py-0.5 text-[var(--text-secondary)]">
+                            {cand.resolution}
+                          </span>
+                        )}
+                        {cand.subtitleLang && (
+                          <span className="rounded-[var(--r-sm)] bg-[var(--surface-chip)] px-1.5 py-0.5 text-[var(--text-secondary)]">
+                            {cand.subtitleLang}
+                          </span>
+                        )}
+                        {cand.isCollection && (
+                          <span className="accent-pill rounded-[var(--r-sm)] px-1.5 py-0.5 font-medium">
+                            合集
+                          </span>
+                        )}
+                        {cand.sizeText && (
+                          <span className="text-[var(--text-muted)]">{cand.sizeText}</span>
+                        )}
+                      </div>
+                    )}
+                    <div className="whitespace-normal break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-[var(--text-primary)]">
+                      {cand.title}
+                    </div>
+                  </div>
+                  {isSelected && (
+                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-color)]" />
+                  )}
+                </button>
+              )
+            })}
+          </div>,
+          document.body
+        )}
+    </div>
+  )
 }
 
 export function BatchDownloadModal({
@@ -435,7 +696,7 @@ export function BatchDownloadModal({
 
   return (
     <ModalOverlay onClose={onClose} closeDisabled={submitting}>
-      <div className="kohaku-modal flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden">
+      <div className="kohaku-modal flex h-[min(86vh,760px)] w-full max-w-3xl flex-col overflow-hidden">
         {/* 顶栏 */}
         <div className="flex items-start justify-between gap-4 border-b border-[var(--glass-border)] px-6 py-5">
           <div className="min-w-0">
@@ -705,7 +966,7 @@ export function BatchDownloadModal({
                       key={ep.id}
                       className="flex flex-col gap-2 rounded-[var(--r-md)] bg-[var(--surface-subtle)] p-3 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      <div className="min-w-0 sm:w-44 sm:shrink-0">
+                      <div className="min-w-0 sm:w-36 sm:shrink-0">
                         <div className="flex items-center gap-1.5 text-[length:var(--fs-label)] font-semibold text-[var(--text-primary)]">
                           <span>{epLabel}</span>
                           {chosen?.isCollection && (
@@ -721,34 +982,16 @@ export function BatchDownloadModal({
 
                       <div className="flex min-w-0 flex-1 items-center gap-2">
                         {candidates.length > 0 ? (
-                          <select
+                          <EpisodeSourceSelect
                             value={selectValue}
-                            onChange={(e) =>
+                            candidates={candidates}
+                            onChange={(nextVal) =>
                               setManualOverrides((prev) => ({
                                 ...prev,
-                                [ep.id]: e.target.value
+                                [ep.id]: nextVal
                               }))
                             }
-                            className="ui-input min-w-0 flex-1 px-2.5 py-1.5 text-[length:var(--fs-label)]"
-                          >
-                            <option value={SKIP_VALUE}>跳过本集（不下载）</option>
-                            {candidates.slice(0, 40).map((cand) => {
-                              const tags = [
-                                cand.subgroup,
-                                cand.resolution,
-                                cand.subtitleLang,
-                                cand.isCollection ? '合集' : null,
-                                cand.sizeText
-                              ]
-                                .filter(Boolean)
-                                .join(' · ')
-                              return (
-                                <option key={cand.id} value={cand.id}>
-                                  {tags ? `[${tags}] ${cand.title}` : cand.title}
-                                </option>
-                              )
-                            })}
-                          </select>
+                          />
                         ) : (
                           <div className="flex flex-1 items-center justify-between gap-2 rounded-[var(--r-sm)] bg-[var(--surface-input)] px-3 py-1.5 text-xs text-[var(--text-muted)]">
                             <span>暂无匹配片源</span>

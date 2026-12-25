@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowRight,
-  CheckCircle2,
   Clock,
   EyeOff,
   Flame,
@@ -13,11 +12,10 @@ import {
 } from 'lucide-react'
 import { GlassCard } from '@renderer/components/GlassCard'
 import { PageHeader } from '@renderer/components/PageHeader'
-import { PosterCard } from '@renderer/components/PosterCard'
 import { cn } from '@renderer/lib/cn'
 import { useAppStore } from '@renderer/stores/useAppStore'
 import { formatUserError } from '@shared/utils/error-message'
-import type { RecentAnimeItem, RecentGameItem, RunningGameState } from '@shared/types'
+import type { RecentGameItem, RunningGameState } from '@shared/types'
 
 function formatHours(sec: number): string {
   if (sec <= 0) return '0h'
@@ -47,13 +45,6 @@ function formatRelativeTime(ts: number | null): string {
   if (days < 30) return `${days} 天前`
   const dt = new Date(ts)
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
-}
-
-function formatVideoTime(sec: number): string {
-  const s = Math.max(0, Math.floor(sec))
-  const m = Math.floor(s / 60)
-  const rem = s % 60
-  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`
 }
 
 export function DashboardPage() {
@@ -165,108 +156,151 @@ export function DashboardPage() {
         )}
       </div>
 
-      {/* 最近游玩：整行竖版 PosterCard 横排 */}
-      <section className="flex flex-col gap-4">
-        <SectionHeader
-          title="最近游玩"
-          actionLabel="全部"
-          onAction={() => setActivePage('galgame')}
-        />
-
-        {summary && summary.recentGames.length > 0 ? (
-          <div className="-mx-1 flex gap-5 overflow-x-auto px-1 pt-1.5 pb-2">
-            {summary.recentGames.map((game) => {
-              const isRunning = runningIdSet.has(game.id)
-              const isLaunching = launchingId === game.id
-              const blurred = nsfwSafeMode && game.isNsfw
-              const displayName = game.customName || game.title
-              return (
-                <PosterCard
-                  key={game.id}
-                  className="w-[152px] shrink-0"
-                  title={displayName}
-                  subtitle={formatRelativeTime(game.lastPlayedAt)}
-                  meta={formatHours(game.totalPlaytimeSec)}
-                  coverUrl={game.coverPath}
-                  masked={blurred}
-                  fallbackIcon={
-                    <Gamepad2 className="h-8 w-8 text-[var(--text-muted)] opacity-50" />
-                  }
-                  badges={
-                    isRunning ? (
-                      <span className="flex items-center gap-1 rounded-[var(--r-sm)] bg-emerald-500/90 px-2 py-0.5 text-xs font-semibold text-white shadow-sm backdrop-blur-sm">
-                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
-                        游玩中
-                      </span>
-                    ) : game.isNsfw ? (
-                      <span className="rounded-[var(--r-sm)] bg-rose-500/90 px-2 py-0.5 text-xs font-semibold text-white shadow-sm backdrop-blur-sm">
-                        R18
-                      </span>
-                    ) : undefined
-                  }
-                  onClick={() => openGalgameDetail(game.id)}
-                  onPlay={
-                    isRunning || isLaunching ? undefined : () => void handleQuickLaunch(game)
-                  }
-                  showPlayButton={!isRunning}
-                  playLabel={isLaunching ? '正在启动...' : `启动 ${displayName}`}
-                />
-              )
-            })}
-          </div>
-        ) : (
-          <div className="glass-subtle flex flex-wrap items-center justify-between gap-4 px-5 py-6 text-sm text-[var(--text-muted)]">
-            <div className="flex items-center gap-3">
-              <Gamepad2 className="h-5 w-5 shrink-0 opacity-60" />
-              <span>还没有游玩记录，导入作品后会自动展示在这里</span>
-            </div>
+      {/* 最近游玩与继续观看：同一排紧凑展示，仅展示名称与启动按钮 */}
+      <section className="grid grid-cols-1 items-stretch gap-[var(--space-block)] md:grid-cols-2">
+        {/* 左栏：最近游玩（Galgame） */}
+        <GlassCard padding="none" className="flex min-w-0 flex-col gap-3 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex min-w-0 items-center gap-2 text-base font-bold tracking-tight text-[var(--text-primary)]">
+              <Gamepad2 className="h-4 w-4 shrink-0 text-[var(--accent-color)]" />
+              <span className="truncate">最近游玩</span>
+            </h2>
             <button
               type="button"
               onClick={() => setActivePage('galgame')}
-              className="flex shrink-0 items-center gap-1 text-[length:var(--fs-label)] font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
+              className="flex shrink-0 cursor-pointer items-center gap-1 rounded-[var(--r-sm)] px-2 py-0.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--accent-text)]"
             >
-              前往 Galgame 库
+              全部
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
-        )}
-      </section>
 
-      {/* 继续观看：整行 16:9 横版卡片横排 */}
-      <section className="flex flex-col gap-4">
-        <SectionHeader
-          title="继续观看"
-          actionLabel="全部"
-          onAction={() => setActivePage('anime')}
-        />
+          {summary && summary.recentGames.length > 0 ? (
+            <div className="flex max-h-[212px] flex-col gap-2 overflow-y-auto pr-1">
+              {summary.recentGames.map((game) => {
+                const isRunning = runningIdSet.has(game.id)
+                const isLaunching = launchingId === game.id
+                const displayName = game.customName || game.title
+                return (
+                  <div
+                    key={game.id}
+                    className="glass-subtle flex min-w-0 items-center justify-between gap-3 px-3 py-2"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openGalgameDetail(game.id)}
+                      title={displayName}
+                      className="min-w-0 flex-1 cursor-pointer truncate text-left text-[length:var(--fs-label)] font-medium text-[var(--text-primary)] transition-colors hover:text-[var(--accent-text)]"
+                    >
+                      {displayName}
+                    </button>
 
-        {summary && summary.recentAnime.length > 0 ? (
-          <div className="-mx-1 flex gap-5 overflow-x-auto px-1 pt-1.5 pb-2">
-            {summary.recentAnime.map((item) => (
-              <ContinueWatchingCard
-                key={`${item.bangumiSubjectId}-${item.episodeId}`}
-                item={item}
-                masked={nsfwSafeMode && item.isNsfw}
-                onOpen={() => openAnimeSubject(item.bangumiSubjectId)}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="glass-subtle flex flex-wrap items-center justify-between gap-4 px-5 py-6 text-sm text-[var(--text-muted)]">
-            <div className="flex items-center gap-3">
-              <Tv className="h-5 w-5 shrink-0 opacity-60" />
-              <span>还没有追番观看记录，播放番剧后可在这里一键续看</span>
+                    {isRunning ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="ui-badge-success inline-flex h-7 shrink-0 cursor-not-allowed items-center gap-1.5 rounded-[var(--r-sm)] px-2.5 text-xs font-semibold"
+                      >
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                        游玩中
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={Boolean(launchingId)}
+                        onClick={() => void handleQuickLaunch(game)}
+                        title={isLaunching ? '正在启动...' : `启动 ${displayName}`}
+                        className="accent-btn inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-[var(--r-sm)] px-2.5 text-xs"
+                      >
+                        <Play className="h-3 w-3 shrink-0 fill-current" />
+                        {isLaunching ? '启动中' : '启动'}
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
             </div>
+          ) : (
+            <div className="glass-subtle flex flex-wrap items-center justify-between gap-2 px-3 py-3 text-xs text-[var(--text-muted)]">
+              <span className="truncate">还没有游玩记录</span>
+              <button
+                type="button"
+                onClick={() => setActivePage('galgame')}
+                className="flex shrink-0 cursor-pointer items-center gap-1 font-medium text-[var(--accent-text)] hover:underline"
+              >
+                前往 Galgame 库
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+        </GlassCard>
+
+        {/* 右栏：继续观看（追番） */}
+        <GlassCard padding="none" className="flex min-w-0 flex-col gap-3 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex min-w-0 items-center gap-2 text-base font-bold tracking-tight text-[var(--text-primary)]">
+              <Tv className="h-4 w-4 shrink-0 text-sky-500" />
+              <span className="truncate">继续观看</span>
+            </h2>
             <button
               type="button"
               onClick={() => setActivePage('anime')}
-              className="flex shrink-0 items-center gap-1 text-[length:var(--fs-label)] font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
+              className="flex shrink-0 cursor-pointer items-center gap-1 rounded-[var(--r-sm)] px-2 py-0.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--accent-text)]"
             >
-              前往追番
+              全部
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
-        )}
+
+          {summary && summary.recentAnime.length > 0 ? (
+            <div className="flex max-h-[212px] flex-col gap-2 overflow-y-auto pr-1">
+              {summary.recentAnime.map((item) => {
+                const baseTitle = item.subjectTitle || `番剧 #${item.bangumiSubjectId}`
+                const displayTitle =
+                  item.episodeSort !== null
+                    ? `${baseTitle} · 第 ${item.episodeSort} 集`
+                    : baseTitle
+                return (
+                  <div
+                    key={`${item.bangumiSubjectId}-${item.episodeId}`}
+                    className="glass-subtle flex min-w-0 items-center justify-between gap-3 px-3 py-2"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openAnimeSubject(item.bangumiSubjectId)}
+                      title={displayTitle}
+                      className="min-w-0 flex-1 cursor-pointer truncate text-left text-[length:var(--fs-label)] font-medium text-[var(--text-primary)] transition-colors hover:text-[var(--accent-text)]"
+                    >
+                      {displayTitle}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openAnimeSubject(item.bangumiSubjectId)}
+                      title={`观看 ${displayTitle}`}
+                      className="accent-btn inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-[var(--r-sm)] px-2.5 text-xs"
+                    >
+                      <Play className="h-3 w-3 shrink-0 fill-current" />
+                      观看
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <div className="glass-subtle flex flex-wrap items-center justify-between gap-2 px-3 py-3 text-xs text-[var(--text-muted)]">
+              <span className="truncate">还没有追番观看记录</span>
+              <button
+                type="button"
+                onClick={() => setActivePage('anime')}
+                className="flex shrink-0 cursor-pointer items-center gap-1 font-medium text-[var(--accent-text)] hover:underline"
+              >
+                前往追番
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+        </GlassCard>
       </section>
 
       {/* 页面底部数据统计区：7:5 分栏，左右高度严格对齐 */}
@@ -601,121 +635,6 @@ function HeroEmptyBanner({
         </div>
       </div>
     </GlassCard>
-  )
-}
-
-function ContinueWatchingCard({
-  item,
-  masked,
-  onOpen
-}: {
-  item: RecentAnimeItem
-  masked: boolean
-  onOpen: () => void
-}) {
-  const ratio =
-    item.durationSec > 0
-      ? Math.min(100, Math.round((item.positionSec / item.durationSec) * 100))
-      : item.syncedToBgm
-        ? 100
-        : 0
-  const isCompleted = ratio >= 85 || item.syncedToBgm
-  const baseTitle = item.subjectTitle || `番剧 #${item.bangumiSubjectId}`
-  const displayTitle =
-    item.episodeSort !== null ? `${baseTitle} · 第 ${item.episodeSort} 集` : baseTitle
-  const timeText =
-    item.durationSec > 0
-      ? `${formatVideoTime(item.positionSec)} / ${formatVideoTime(item.durationSec)}`
-      : isCompleted
-        ? '已看完'
-        : `${ratio}%`
-
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="group flex w-[264px] shrink-0 cursor-pointer flex-col text-left outline-none focus-visible:[&_.poster-cover]:ring-2 focus-visible:[&_.poster-cover]:ring-[var(--accent-color)]"
-    >
-      {/* 16:9 横版封面容器 + 底部进度条 */}
-      <div className="poster-cover relative aspect-video w-full overflow-hidden rounded-[var(--r-md)] bg-[var(--surface-subtle)] transition-[transform,box-shadow] duration-200 ease-out group-hover:-translate-y-1">
-        {item.coverUrl ? (
-          <img
-            src={item.coverUrl}
-            alt={baseTitle}
-            loading="lazy"
-            className={cn(
-              'h-full w-full object-cover object-[center_25%] transition duration-300 ease-out group-hover:scale-[1.03]',
-              masked && 'scale-110 blur-xl'
-            )}
-          />
-        ) : (
-          <div className="flex h-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-sky-500/15 to-[var(--surface-subtle)] p-4 text-center">
-            <Tv className="h-7 w-7 text-[var(--text-muted)] opacity-55" />
-            <span className="line-clamp-1 text-[length:var(--fs-label)] font-medium text-[var(--text-secondary)]">
-              {baseTitle}
-            </span>
-          </div>
-        )}
-
-        {masked && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35">
-            <span className="flex items-center gap-1 rounded-[var(--r-sm)] bg-black/75 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-sm">
-              <EyeOff className="h-3 w-3" />
-              隐私模糊
-            </span>
-          </div>
-        )}
-
-        {/* 左上角状态角标 */}
-        {(isCompleted || item.isNsfw) && (
-          <div className="pointer-events-none absolute top-2 left-2 z-10 flex flex-wrap items-center gap-1.5">
-            {isCompleted && (
-              <span className="inline-flex items-center gap-1 rounded-[var(--r-sm)] bg-emerald-500/90 px-2 py-0.5 text-xs font-semibold text-white shadow-sm backdrop-blur-sm">
-                <CheckCircle2 className="h-3 w-3" />
-                已看完
-              </span>
-            )}
-            {item.isNsfw && (
-              <span className="rounded-[var(--r-sm)] bg-rose-500/90 px-2 py-0.5 text-xs font-semibold text-white shadow-sm backdrop-blur-sm">
-                R18
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* 悬停轻暗部渐变 + 播放按钮 */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-end justify-end bg-gradient-to-t from-black/70 via-black/20 to-transparent p-3 pt-10 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-          <span
-            style={{ borderRadius: '9999px' }}
-            className="accent-btn flex h-9 w-9 translate-y-1.5 items-center justify-center shadow-lg transition duration-200 group-hover:translate-y-0"
-          >
-            <Play className="h-3.5 w-3.5 translate-x-[1px] fill-current" />
-          </span>
-        </div>
-
-        {/* 底部 3px 观看进度条 */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-[3px] bg-black/45">
-          <div
-            className="h-full bg-[var(--accent-color)] transition-[width] duration-300"
-            style={{ width: `${Math.max(ratio > 0 ? 4 : 0, ratio)}%` }}
-          />
-        </div>
-      </div>
-
-      {/* 封面下方文字区：番名·集数 + 相对时间/进度 */}
-      <div className="mt-2.5 flex flex-col gap-0.5 px-0.5">
-        <div
-          title={displayTitle}
-          className="truncate text-sm font-semibold leading-snug text-[var(--text-primary)] transition-colors group-hover:text-[var(--accent-text)]"
-        >
-          {displayTitle}
-        </div>
-        <div className="flex items-center justify-between gap-2 text-xs leading-snug text-[var(--text-muted)]">
-          <span className="truncate">{formatRelativeTime(item.updatedAt)}</span>
-          <span className="shrink-0 font-mono">{timeText}</span>
-        </div>
-      </div>
-    </button>
   )
 }
 

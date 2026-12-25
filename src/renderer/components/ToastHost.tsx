@@ -1,20 +1,15 @@
+import { createPortal } from 'react-dom'
 import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react'
 import { useAppStore } from '@renderer/stores/useAppStore'
-import { usePlayerStore } from '@renderer/stores/usePlayerStore'
 
 export function ToastHost() {
   const toasts = useAppStore((s) => s.toasts)
   const dismissToast = useAppStore((s) => s.dismissToast)
-  const isPlayerOpen = usePlayerStore((s) => s.isOpen)
 
   if (toasts.length === 0) return null
 
-  return (
-    <div
-      className={`pointer-events-none fixed top-14 right-0 z-[90] flex flex-col items-center gap-2 px-4 transition-[left] duration-200 ${
-        isPlayerOpen ? 'left-0' : 'left-[var(--sidebar-width,240px)]'
-      }`}
-    >
+  return createPortal(
+    <div className="pointer-events-none fixed inset-x-0 top-14 z-[90] flex flex-col items-center gap-2 px-4">
       {toasts.map((toast) => (
         <div
           key={toast.id}
@@ -39,6 +34,7 @@ export function ToastHost() {
           </button>
         </div>
       ))}
-    </div>
+    </div>,
+    document.body
   )
 }
